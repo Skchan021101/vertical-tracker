@@ -60,6 +60,83 @@ Where a later decision changes it, the decision is recorded in **Decisions** and
      tests/               node:test unit tests + tiny fixture clips
      tools/               fixture and synthetic-clip generators
    ```
+6. **Result screen additions** (2026-12-19, from the research below, approved by the user). The reels the user had
+   seen are recorded clips annotated afterwards, not live tracking. Live phone pose runs at about 30 fps, too coarse for
+   contact or flight timing, so the app stays upload-and-analyze. These go into the phases as follows:
+
+   | Addition | Phase |
+   |---|---|
+   | Event timeline under the video: ticks for plant, lowest point, takeoff, peak, landing (penultimate step from Phase 2); tap a tick to jump there; contact and flight shaded as bands | 1 |
+   | Knee and hip angle arcs drawn at the joint, degree label on a solid dark chip (readable in sunlight) | 1 |
+   | Jump height as a big number at the top of the result screen, flight time and frame rate under it | 1 |
+   | Hip trail through the flight and a jump-height bar beside the athlete (standing hip height to peak) | 1 |
+   | Large ±1 frame buttons and a fine-scrub strip (dragging the slider at 240 fps skips frames) | 1 |
+   | Synced graph under the video with a playhead: knee angle, hip height, wrist height over time, same event ticks | 3 |
+   | "Reel" export: the overlay video with angles, phase label and the stats panel burned in | 4 |
+   | Trend vs the last 5 jumps next to the big number | 4 |
+   | Compare: the two clips stacked on a phone (side by side on a wide screen), synced at takeoff, plus a ghost overlay at 50% | 4 |
+
+   Portrait-phone layout, top to bottom: big number strip → video (stays in view) with skeleton, angle arcs, phase label
+   top-left, speed badge top-right → event timeline → frame controls → synced graph (Phase 3) → key-frame strip →
+   metrics card grouped by phase → Compare and Export buttons. A landscape side-on clip only fills about a third of the
+   screen height, so stats go below the video rather than over the athlete. On a wide screen: video about 65% on the
+   left, big number, metrics card and key frames in a column on the right, timeline and graph full width below.
+7. **Phase 1 techniques** (2026-12-19, from the research below). Starting points, to be checked against the user's
+   manual takeoff and landing picks:
+   - **Contacts from ankles only:** fit a ground line (not a constant, to allow camera tilt) to the lowest ankle
+     positions in the approach. Contact = ankle within a tolerance of the line and ankle speed under a threshold for at
+     least N frames. Use separate tolerances for plant contact (heel first) and takeoff (toe last), since the ankle sits
+     above both. Interpolate the threshold crossing for sub-frame timing.
+   - **Hip parabola:** fit hip height to a parabola over the inner flight frames (drop about 15–20 ms at each end).
+     Use it to refine takeoff and landing (where the measured hip leaves the fit), and as the hip-rise height cross-check.
+   - **Gravity check of the time scale:** with the body-height pixel scale, the fitted curvature gives an estimate of g.
+     Warn when it is far from 9.81 m/s²: an 8× slowed export reads about 64× too low, and some iPhone "240 fps" clips are
+     reported to be 162–208 fps in practice. Warn, don't correct silently.
+   - **Leg identity:** don't trust MoveNet's left/right labels in side view. Re-pair the two hip-knee-ankle chains each
+     frame by smallest movement from the previous frame, then name the legs by contact order and position.
+   - **Cleaning:** remove outliers (Hampel or median-3) and gate on confidence before event detection. Smooth for angles
+     and speeds only within segments (approach, plant, flight), never across takeoff or landing. Start with a zero-phase
+     Butterworth around 6–10 Hz (Sports2D's default is 6 Hz, divided by the slow-motion factor).
+   - **Landing posture flag:** flag the jump when hip height at landing is more than 3–5 cm below hip height at takeoff,
+     since a bent-knee or flexed-ankle landing lengthens flight time and inflates height.
+   - **Tests:** synthetic keypoint sequences with injected left/right swaps, dropped frames, ±2 px jitter and a deep
+     landing; takeoff and landing within 1 frame, estimated g within 5%.
+
+## Research notes (2026-12-19)
+
+How others measure jumps from video, gathered to plan the result screen and Phase 1. Many sources could only be read
+as search-result summaries (several sites were blocked), so treat details as leads to verify, not facts.
+
+- **Frame rate.** My Jump research: flight-time error 3.4 ms at 120 fps, 1.8 ms at 240 fps (0.7% of jump height),
+  1.2 ms at 480 fps; 240 fps is the recommended rate.
+  https://www.termedia.pl/doi/10.5114/biolsport.2023.118023
+- **Automatic event detection has bias.** My Jump's AI mode agreed with a force plate (R² 0.94) but overestimated
+  height by about 2.8 cm, so manual correction of takeoff and landing stays (as in the reliability rules).
+  https://www.scienceforsport.com/ai-lower-body-power/
+- **Markerless accuracy.** MMPose vs force plate: r 0.992, but centre-of-mass rise overestimated height by about 6.8 cm.
+  https://www.mdpi.com/2075-1729/14/12/1641 · Single-phone OpenPose: good for jump height, poor to moderate for flight
+  and contact time. https://github.com/mlgig/mvespa · Knee angles from 2D video: roughly 1–10° error, best with the
+  camera perpendicular to the movement. https://github.com/davidpagnon/Sports2D
+- **Landing posture.** Landing with flexed ankle or knee lengthens flight time and inflates flight-time height.
+  https://peerj.com/articles/17704/
+- **Gravity-calibrated parabola.** Fitting the free-fall parabola of a tracked point in slow-motion phone video to
+  calibrate scale. https://d-nb.info/1284020185/34
+- **Open-source references.** `sideout`, a side-view volleyball approach analyzer on MediaPipe (ankle departure from a
+  baseline plus hip velocity for takeoff). https://github.com/ohmppatel920/sideout · `kinemotion`, MediaPipe jump
+  analysis with velocity-threshold contacts and sub-frame interpolation (not validated against force plates).
+  https://github.com/feniix/kinemotion · Sports2D, skeleton and angle overlays with Butterworth filtering.
+  https://github.com/davidpagnon/Sports2D
+- **Left/right swaps.** Pose models swap legs in about 3.5–5% of side-view frames.
+  https://journals.plos.org/ploscompbiol/article?id=10.1371%2Fjournal.pcbi.1009989
+- **Products.** My Jump (height, manual or AI frame picks), Kinovea (free; angles, trails, synced comparison, angle
+  graphs), Dartfish (blend overlay, SimulCam, StroMotion), OnForm and CoachNow (skeleton, tap a joint for its angle,
+  side-by-side), VueMotion (sprint contact and flight time from phone video), Uplift (jump height, two iPhones), Vert
+  (hip wearable, about 5.5 cm off in volleyball). No product found combines 240 fps approach-jump analysis with
+  approach, plant and arm-swing metrics for volleyball.
+- **Phone layout patterns.** Kinovea colour-coded timeline markers and key images; Hudl Technique ½ / ¼ / ⅛ playback;
+  jog-wheel fine scrubbing (Final Cut Pro for iPad); outdoor contrast at least 4.5:1 for text, solid label backgrounds.
+  https://kinovea.readthedocs.io/en/latest/comparison/synchronization.html ·
+  https://support.google.com/accessibility/android/answer/7158390
 
 ---
 
@@ -213,6 +290,7 @@ Done when: a 240 fps phone clip processes end to end and the overlay tracks the 
 
 Done when: on 5 test clips, takeoff and landing frames are within 1 frame of the user's manual pick, and flight-time
 height is within 2 cm of a hand-counted frame calculation.
+*Also: the Phase 1 result-screen additions in Decisions 6 and the techniques in Decisions 7.*
 
 ### Phase 2: approach
 
@@ -220,6 +298,7 @@ height is within 2 cm of a hand-counted frame calculation.
 - [ ] Approach speed, step lengths, penultimate hip drop, step rhythm
 
 Done when: step lengths are within 10 cm of a tape-measured check on at least 3 clips.
+*Also: the penultimate-step tick on the event timeline (Decisions 6).*
 
 ### Phase 3: arm swing and takeoff
 
@@ -227,6 +306,7 @@ Done when: step lengths are within 10 cm of a tape-measured check on at least 3 
 - [ ] Takeoff angle, horizontal drift, speed retained
 
 Done when: a deliberate no-arm jump and a full-arm jump show clearly different arm metrics and timing.
+*Also: the synced graph with a playhead (Decisions 6).*
 
 ### Phase 4: history and comparison
 
@@ -237,6 +317,7 @@ Done when: a deliberate no-arm jump and a full-arm jump show clearly different a
 
 Done when: the user can open the app on his phone at the track, film, upload, and see results for a jump in under
 2 minutes.
+*Also: reel export, trend vs the last 5 jumps, stacked compare with ghost overlay (Decisions 6).*
 
 ## Repo setup and working rules
 
