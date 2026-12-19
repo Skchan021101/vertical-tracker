@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+_site/
+.scratch/
+# Video and personal data stay out of git (SPEC.md).
+samples/*
+!samples/README.md
+data/
+*_keypoints.json
+*_overlay.mp4
+*_overlay.webm
