@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Vertical Tracker</title>
+  <meta name="description" content="Measure a volleyball approach jump from a phone video.">
+  <meta name="theme-color" content="#16232b">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="Vertical Tracker, start over">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 27h22"/><path d="M16 22V5m-6 6 6-6 6 6"/></svg>
+      <span>Vertical Tracker</span>
+    </a>
+    <span class="phase-tag">Phase 0 · tracking</span>
+  </header>
+
+  <main>
+    <!-- 1. UPLOAD -->
+    <section id="view-upload" class="view" aria-labelledby="upload-title">
+      <h1 id="upload-title">Analyze a jump</h1>
+      <div class="card upload">
+        <label class="drop" for="file">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 20h16"/></svg>
+          <span class="drop-title">Choose a jump video</span>
+          <span class="drop-sub">MP4 or MOV straight from the phone camera. Nothing is uploaded: it stays on this device.</span>
+        </label>
+        <input id="file" type="file" accept="video/*,.mov,.mp4" class="sr-only">
+        <p class="error" id="upload-error" role="alert" hidden></p>
+        <p class="secondary-action">
+          <label class="link" for="kpfile">Open a saved keypoint file</label>
+          <input id="kpfile" type="file" accept=".json,application/json" class="sr-only">
+        </p>
+      </div>
+
+      <details class="card protocol" open>
+        <summary><h2>How to film</h2></summary>
+        <p class="lede">Accuracy depends more on how the clip is filmed than on the code.</p>
+        <ol>
+          <li><b>Side view.</b> Camera at right angles to the approach path, so the last three steps, plant, flight and landing all stay in frame.</li>
+          <li><b>Distance and height.</b> About 5 to 8 m from the jump line, lens at hip height, phone on a tripod. The camera must not move or zoom.</li>
+          <li><b>Frame rate.</b> 120 or 240 fps slow motion. At 30 fps one frame of error is about 33 ms of flight time, which is several cm of height. At 240 fps it is under 1 cm.</li>
+          <li><b>Clothing and light.</b> Fitted clothing, daylight or stadium lights, plain background if possible.</li>
+          <li><b>Landing.</b> Land on both feet with legs nearly straight, so flight time is not inflated.</li>
+        </ol>
+        <p class="note">iPhone: if the clip won't open, set Settings › Camera › Formats to <i>Most Compatible</i>, or share the clip as an MP4.</p>
+      </details>
+    </section>
+
+    <!-- 2. CLIP: frame rate and trim -->
+    <section id="view-clip" class="view" aria-labelledby="clip-title" hidden>
+      <h1 id="clip-title">Check the clip</h1>
+      <div class="card">
+        <div class="preview"><div id="preview-slot"></div></div>
+        <dl class="facts" id="clip-facts"></dl>
+
+        <fieldset class="field">
+          <legend>How does this clip play?</legend>
+          <p class="hint" id="speed-hint"></p>
+          <div class="seg" role="radiogroup" id="timescale">
+            <label><input type="radio" name="ts" value="1" checked><span>Real speed</span></label>
+            <label><input type="radio" name="ts" value="2"><span>2× slow</span></label>
+            <label><input type="radio" name="ts" value="4"><span>4× slow</span></label>
+            <label><input type="radio" name="ts" value="8"><span>8× slow</span></label>
+          </div>
+          <p class="capture" id="capture-fps"></p>
+          <p class="warn" id="fps-warn" hidden></p>
+        </fieldset>
+
+        <fieldset class="field">
+          <legend>Trim to the jump <span class="opt">optional</span></legend>
+          <p class="hint">Keep from a little before the last three steps to just after landing. Fewer frames track faster.</p>
+          <div class="trim">
+            <label>Start <input type="number" id="trim-start" min="0" step="0.01" inputmode="decimal"> s</label>
+            <button type="button" class="btn small" id="set-start">Start here</button>
+            <label>End <input type="number" id="trim-end" min="0" step="0.01" inputmode="decimal"> s</label>
+            <button type="button" class="btn small" id="set-end">End here</button>
+          </div>
+          <p class="capture" id="trim-summary"></p>
+        </fieldset>
+
+        <div class="actions">
+          <button type="button" class="btn" id="clip-back">Choose another clip</button>
+          <button type="button" class="btn primary" id="track">Track every frame</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. PROCESSING -->
+    <section id="view-processing" class="view" aria-labelledby="processing-title" hidden>
+      <h1 id="processing-title">Tracking</h1>
+      <div class="card">
+        <progress id="progress" max="1" value="0"></progress>
+        <p id="progress-text" aria-live="polite">Loading the pose model…</p>
+        <p class="hint">Keep this page open and the screen on: phones pause web pages in the background.</p>
+        <div class="actions"><button type="button" class="btn" id="cancel">Stop</button></div>
+      </div>
+    </section>
+
+    <!-- 4. RESULT -->
+    <section id="view-result" class="view" aria-labelledby="result-title" hidden>
+      <h1 id="result-title">Tracked jump</h1>
+      <div class="card">
+        <div id="player"></div>
+        <dl class="facts" id="result-facts"></dl>
+        <p class="warn" id="result-warn" hidden></p>
+        <div class="actions">
+          <button type="button" class="btn" id="new-clip">New clip</button>
+          <button type="button" class="btn" id="save-kp">Save keypoints</button>
+          <button type="button" class="btn primary" id="export">Export overlay video</button>
+        </div>
+        <div id="export-status" hidden>
+          <progress id="export-progress" max="1" value="0"></progress>
+          <p id="export-text" aria-live="polite"></p>
+          <button type="button" class="btn small" id="export-cancel">Stop</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script defer src="vendor/tf-4.22.0.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

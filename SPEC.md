@@ -1,0 +1,255 @@
+# Jump analyzer: build brief
+
+Source: the build brief written on 2026-12-19. The brief is kept below as written.
+Where a later decision changes it, the decision is recorded in **Decisions** and the brief is left untouched.
+
+## Status
+
+| Phase | State |
+|---|---|
+| 0. Foundation | Built, waiting for the user to test on real clips |
+| 1. Jump height and plant | Not started |
+| 2. Approach | Not started |
+| 3. Arm swing and takeoff | Not started |
+| 4. History and comparison | Not started |
+
+## Decisions
+
+1. **Source repo** (2026-12-19). The stroke analyzer is
+   [`Skchan021101/tennis-analyzer`](https://github.com/Skchan021101/tennis-analyzer), copied from commit `eba572b`.
+   The answers that settled the brief's open question are recorded here.
+2. **Stack: browser app, MoveNet** (2026-12-19, chosen by the user). The stroke analyzer is not Python. It is a
+   browser app (plain ES modules, no build step) running TensorFlow.js 4.22 and MoveNet Thunder on the device.
+   Per the brief ("use the same stack and pose model as the stroke analyzer"), this app does the same:
+   - Analysis runs in the phone's browser; video never leaves the device. Hosted on GitHub Pages and works offline
+     (service worker), so it can be used at the track with a weak signal.
+   - Jump history (Phase 4) goes in IndexedDB in the browser instead of SQLite.
+   - Tests run in Node (`npm test`) on pure modules, as in the stroke analyzer.
+3. **No heel or toe points.** MoveNet has 17 keypoints (COCO): ankles but no heel or toe. Foot contacts (Phase 1)
+   are found from the ankle points instead of heel and toe. If ankle-based contact detection misses the Phase 1
+   target (takeoff and landing within 1 frame of the user's pick), propose a pose model change, and ask
+   before making it (see the working rules).
+4. **Frame timing from the container.** The app never assumes fps: `js/core/mp4.js` reads every frame's presentation
+   time from the MP4/MOV sample tables (stts, ctts, edit list), and tracking visits every frame at those times.
+   Whether a file is a real-speed slow-motion original (e.g. 240 fps) or a slowed export (e.g. 30 fps playing 8×
+   slower) cannot be read from the file reliably, so the user confirms it on the clip screen. The app suggests
+   real speed when the file holds 100 fps or more. Idea for Phase 1: check the choice against gravity, since the
+   hip's flight path must fit g = 9.81 m/s² once the pixel scale is known.
+5. **Repo name and layout.** The repo is `vertical-tracker` (not `jump-analyzer`). The layout follows the brief's
+   suggested structure, adapted to JavaScript:
+
+   ```
+   vertical-tracker/
+     SPEC.md              this brief
+     CLAUDE.md            short rules + link to SPEC.md
+     index.html, css/, icons/, manifest.webmanifest, sw.js   the web app shell
+     js/
+       app.js             page logic (upload, clip check, tracking, result)
+       player.js          annotated replay + overlay video export
+       skeleton.js        skeleton drawing
+       core/              pure modules, no DOM, tested in Node, except pose.js and video.js
+         pose.js          copied unchanged from the stroke analyzer
+         video.js         open, seek, per-frame tracking (helpers copied from the stroke analyzer)
+         mp4.js           true frame timing from the MP4/MOV container
+         keypoints.js     keypoint file format, trim, frame-rate helpers
+         clean.js         (Phase 1) gap fill + smoothing
+         phases.js        (Phase 1) contact + phase detection
+         metrics/         (Phases 1-3) approach.js, plant.js, arms.js, takeoff.js, height.js
+     models/, vendor/     MoveNet Thunder weights and TensorFlow.js (from the stroke analyzer)
+     samples/             test clips (gitignored, listed in samples/README.md)
+     tests/               node:test unit tests + tiny fixture clips
+     tools/               fixture and synthetic-clip generators
+   ```
+
+---
+
+## Goal and context
+
+Build a personal web app that takes a phone video of a volleyball approach jump and reports every measurable factor
+behind the jump: height, approach, plant, arm swing and takeoff. It is for one user (Soon Keat, 178 cm) to track
+progress over time. It is not a commercial product.
+
+- **Who films:** the athlete himself, phone on a tripod, at a track and field stadium (no sand, hard surface).
+- **What he wants out of it:** one number for the result (jump height), plus the technique numbers that explain it,
+  so he can see which part to fix.
+- **Known weakness to watch:** he already suspects he does not use enough arm swing. The arm-swing metrics should
+  make this visible.
+- **Reuse:** he already has a tennis stroke analyzer in another GitHub repo with pose detection, keypoint extraction
+  and video handling. Copy that code into this repo as the starting point rather than rewriting it. Do not create a
+  shared library yet.
+
+Open question: name of the stroke analyzer repo (ask the user before copying). *Answered: see Decisions 1.*
+
+## Metrics to measure
+
+The app measures five phases of the jump. Jump height is the result; the other four explain it. Every metric is
+computed per jump and stored with the date so trends can be charted.
+
+### Jump height (the result)
+
+Primary method: flight time, from the takeoff frame (last frame either foot touches the ground) to the landing frame
+(first frame a foot touches again).
+
+```
+h = g · t_flight² / 8,   g = 9.81 m/s²
+```
+
+Cross-check method: peak rise of the mid-hip point above its height at takeoff, converted to cm using the body-height
+scale (see Filming protocol). Report both. Flag the jump if they differ by more than 5 cm, since landing with bent
+knees inflates flight time.
+
+Optional: if the user enters standing reach, also report spike reach = standing reach + jump height.
+
+### Full metric list
+
+| Metric | Phase | How to compute | Unit | Better is |
+|---|---|---|---|---|
+| Jump height (flight time) | Result | Formula above | cm | Higher |
+| Jump height (hip rise) | Result | Peak mid-hip height minus takeoff mid-hip height | cm | Higher |
+| Flight time | Result | Landing time minus takeoff time | ms | Higher |
+| Approach speed, last 2 steps | Approach | Mean horizontal mid-hip velocity over the last two steps before plant | m/s | Higher, if still controlled |
+| Penultimate step length | Approach | Distance between foot contacts of the second-last and last step | m | Longer |
+| Final step length | Approach | Distance from penultimate contact to plant contact | m | Shorter than penultimate |
+| Penultimate hip drop | Approach | Drop in mid-hip height during the penultimate step | cm | Lower (more drop) |
+| Step rhythm | Approach | Time between the last three foot contacts | ms | Accelerating (last interval shortest) |
+| Plant depth | Plant | Mid-hip drop from plant contact to lowest point | cm | Moderate; track trend vs height |
+| Min knee angle | Plant | Smallest hip-knee-ankle angle during plant, each leg | deg | Track vs jump height |
+| Min hip angle | Plant | Smallest shoulder-hip-knee angle during plant | deg | Track vs jump height |
+| Trunk lean at lowest point | Plant | Shoulder-to-hip line angle from vertical | deg | Track vs jump height |
+| Ground contact time | Plant | Plant contact to takeoff | ms | Shorter |
+| Eccentric time | Plant | Plant contact to lowest mid-hip point | ms | Shorter |
+| Concentric time | Plant | Lowest point to takeoff | ms | Shorter |
+| Arm backswing range | Arm swing | Max shoulder extension behind the trunk (hip-shoulder-wrist angle) | deg | Larger |
+| Arm swing timing | Arm swing | Time from arms' furthest-back point to takeoff, and whether wrists pass the hip during the eccentric phase | ms | Arms driving up as legs extend |
+| Peak wrist speed | Arm swing | Max wrist speed during the forward swing | m/s | Higher |
+| Arm height at takeoff | Arm swing | Wrist height relative to shoulder at takeoff frame | cm | Arms high at takeoff |
+| Takeoff angle | Takeoff | atan(vertical / horizontal mid-hip velocity) over the 2 frames after takeoff | deg | Steeper (more vertical) |
+| Horizontal drift | Takeoff | Horizontal distance between takeoff and landing points | m | Smaller |
+| Speed retained | Takeoff | Horizontal velocity at takeoff divided by approach speed | % | Low (speed converted to height) |
+
+For knee and hip angles, use the leg nearer the camera as the main value and flag when the far leg is hidden.
+
+## Filming protocol
+
+Accuracy depends more on how the clip is filmed than on the code. Show this protocol in the app's upload screen.
+
+1. **Side view.** Camera at right angles to the approach path, so the last three steps, plant, flight and landing all
+   stay in frame.
+2. **Distance and height.** About 5 to 8 m from the jump line, lens at hip height, phone on a tripod. The camera must
+   not move or zoom.
+3. **Frame rate.** 120 or 240 fps slow motion. At 30 fps one frame of error is about 33 ms of flight time, which is
+   several cm of height. At 240 fps it is under 1 cm.
+4. **Clothing and light.** Fitted clothing, daylight or stadium lights, plain background if possible.
+5. **Landing.** Land on both feet with legs nearly straight, so flight time is not inflated.
+6. **Optional front view.** A second clip from in front shows sideways drift and knee collapse. Support it later, not
+   in the first version.
+
+### Calibration
+
+- **Body height:** the user enters height once (default 178 cm). Convert pixels to cm from his standing height in the
+  first frames (heel to top of head, adjusted for the nose-to-crown gap since pose models have no head-top point).
+- **Ground marker (optional, more accurate):** a 1 m tape or known line on the track in the plane of the jump. If
+  marked in the UI, use it instead of body height.
+- **Frame rate:** read the true frame rate and timestamps from the video file. Phone slow-motion files often report
+  30 fps in some players; never assume.
+
+## Technical approach
+
+Use the same stack and pose model as the stroke analyzer, so the copied code works unchanged. Check that repo first.
+If there is no strong reason otherwise, the default is: Python analysis core with MediaPipe Pose Landmarker (full or
+heavy model) and OpenCV, a simple web UI usable from a phone (Streamlit is fine for v1), and SQLite for jump history.
+*The stroke analyzer turned out to be a browser app on MoveNet: see Decisions 2 and 3.*
+
+### Pipeline
+
+1. **Ingest:** load video, read true fps and per-frame timestamps, optional trim to the jump.
+2. **Pose:** run pose estimation on every frame (no frame skipping). Save raw keypoints with visibility scores to JSON
+   so analysis can be rerun without re-processing video.
+3. **Clean:** drop low-visibility points, fill short gaps by interpolation, smooth with a Savitzky-Golay or One Euro
+   filter. Do not smooth across takeoff and landing, or contact timing gets blurred.
+4. **Scale:** compute pixels-per-cm from calibration.
+5. **Phase detection:** find foot contacts from heel and toe points (near the ground line and near-zero vertical
+   speed). From those, label the last three steps, plant contact, lowest point, takeoff, peak and landing.
+   *Ankle points with MoveNet: see Decisions 3.*
+6. **Metrics:** compute every metric in the table above from the labelled frames.
+7. **Output:** annotated video, key-frame snapshots, metrics card, saved record.
+
+### What the user sees
+
+- **Annotated replay:** skeleton overlay, phase label in the corner, live knee and hip angles, slowed playback.
+- **Key frames:** five stills side by side: penultimate step, plant contact, lowest point, takeoff, peak.
+- **Metrics card:** jump height large at the top, then each phase's numbers, each with its trend vs the user's last
+  5 jumps.
+- **Compare:** pick any two jumps and play them side by side, synced at takeoff (same idea as the stroke analyzer's
+  pro comparison).
+- **History:** jump height over time, plus any chosen metric, to see what moved when height improved.
+
+### Reliability rules
+
+- Every metric carries a confidence flag (low visibility, hidden far leg, camera moved, frame rate under 60).
+- If phase detection fails, show the frames it found and let the user correct takeoff and landing by hand, then
+  recompute.
+- Keep all physics in SI units internally; convert only for display.
+
+## Build phases and acceptance criteria
+
+Build in five phases. Finish and verify each before starting the next, and stop after each phase for the user to test
+on real clips.
+
+### Phase 0: foundation
+
+- [x] New repo with the pose and video code copied from the stroke analyzer
+- [x] Upload a clip, read true fps, extract keypoints to JSON, render a skeleton overlay video
+
+Done when: a 240 fps phone clip processes end to end and the overlay tracks the body through the whole jump.
+*Checked on a synthetic 240 fps clip; waiting for the user's real phone clip.*
+
+### Phase 1: jump height and plant
+
+- [ ] Foot-contact and phase detection (plant contact, lowest point, takeoff, landing)
+- [ ] Jump height by flight time and by hip rise, with the 5 cm disagreement flag
+- [ ] All plant metrics: depth, knee and hip angles, trunk lean, contact, eccentric and concentric times
+- [ ] Metrics card and annotated replay
+
+Done when: on 5 test clips, takeoff and landing frames are within 1 frame of the user's manual pick, and flight-time
+height is within 2 cm of a hand-counted frame calculation.
+
+### Phase 2: approach
+
+- [ ] Detect the last three foot contacts
+- [ ] Approach speed, step lengths, penultimate hip drop, step rhythm
+
+Done when: step lengths are within 10 cm of a tape-measured check on at least 3 clips.
+
+### Phase 3: arm swing and takeoff
+
+- [ ] Backswing range, swing timing, peak wrist speed, arm height at takeoff
+- [ ] Takeoff angle, horizontal drift, speed retained
+
+Done when: a deliberate no-arm jump and a full-arm jump show clearly different arm metrics and timing.
+
+### Phase 4: history and comparison
+
+- [ ] Save every jump with date and notes
+- [ ] History charts and side-by-side compare synced at takeoff
+- [ ] Plain-language notes on the weakest phase (for example: arms reached their furthest-back point 180 ms before
+  takeoff, which is late)
+
+Done when: the user can open the app on his phone at the track, film, upload, and see results for a jump in under
+2 minutes.
+
+## Repo setup and working rules
+
+Create a new GitHub repo (suggested name `jump-analyzer`) and save this brief in its root as `SPEC.md`, with a short
+`CLAUDE.md` pointing to it. *The repo is `vertical-tracker`: see Decisions 5 for the layout actually used.*
+
+### Rules for Claude Code
+
+- Start each session by reading `SPEC.md` and saying which phase is in progress.
+- Work one phase at a time; ask before starting the next.
+- Write each metric's formula as a comment above the code that computes it.
+- Test metrics with synthetic keypoint sequences where the right answer is known (for example, a fake 0.6 s flight
+  should give 44.1 cm).
+- Ask before adding a large dependency or changing the pose model.
+- Never assume fps; never smooth across takeoff or landing.
+- Keep video and personal data out of git.
