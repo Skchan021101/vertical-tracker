@@ -11,8 +11,8 @@
 
 import { cleanTracks, nearChain, LEG_CHAINS } from './clean.js';
 import { bodyScale, mid } from './scale.js';
-import { groundLine, toWorld, footContacts, findFlight, findPlant } from './phases.js';
-import { smoothSegments, fitParabola, interpAt, isNum, mean } from './signal.js';
+import { groundLine, toWorld, footContacts, findFlight, findPlant, fromWorld } from './phases.js';
+import { smoothSegments, fitParabola, isNum, mean } from './signal.js';
 import { heightFromFlight, heightFromHipRise, gravityCheck } from './metrics/height.js';
 import { plantMetrics } from './metrics/plant.js';
 import { MIN_RELIABLE_FPS } from './keypoints.js';
@@ -49,7 +49,8 @@ export function analyzeJump(frames, { heightM = 1.78, fps = NaN, timeScale = 1, 
   out.contacts = contacts;
   let flight = findFlight(w);
   out.auto = flight ? { takeoffFrame: flight.takeoffFrame, landingFrame: flight.landingFrame } : null;
-  if (manual && isNum(manual.takeoffFrame) && isNum(manual.landingFrame) && manual.landingFrame > manual.takeoffFrame) {
+  if (manual && isNum(manual.takeoffFrame) && isNum(manual.landingFrame) && manual.takeoffFrame >= 0
+    && manual.landingFrame > manual.takeoffFrame && manual.landingFrame < w.n) {
     const k = manual.takeoffFrame, l = manual.landingFrame;
     // A hand pick says only which frames: the moment itself is somewhere
     // between the last ground frame and the next, so take the midpoint.
@@ -64,7 +65,7 @@ export function analyzeJump(frames, { heightM = 1.78, fps = NaN, timeScale = 1, 
   const { takeoffFrame, landingFrame, tTakeoff, tLanding } = flight;
   let { plant, penultimate } = findPlant(contacts, w, takeoffFrame);
   if (out.auto) out.auto.plantFrame = plant ? plant.start : null;
-  if (manual && isNum(manual.plantFrame) && manual.plantFrame < takeoffFrame) {
+  if (manual && isNum(manual.plantFrame) && manual.plantFrame > 0 && manual.plantFrame < takeoffFrame) {
     const p = manual.plantFrame;
     plant = { start: p, tStart: (w.t[Math.max(p - 1, 0)] + w.t[p]) / 2, manual: true };
   }
@@ -126,6 +127,7 @@ export function analyzeJump(frames, { heightM = 1.78, fps = NaN, timeScale = 1, 
   if (!par) flag('parabola', 'warn', 'Too few flight frames for the hip arc: no hip-rise height or gravity check.');
   if (!plant) flag('plant', 'warn', 'No plant contact found before takeoff: plant metrics are missing.');
   else if (tTakeoff - tPlant < 0.08 || tTakeoff - tPlant > 0.5) flag('plantcheck', 'warn', `Ground contact of ${Math.round((tTakeoff - tPlant) * 1000)} ms is unusual: check the plant frame.`);
+  else if (plantM && (plantM.eccentricTime < 0.02 || plantM.depth < 0.005)) flag('plantcheck', 'warn', 'The hips barely drop after the plant contact found: it is probably late. Check the plant frame.');
   if (legSide.scores[1 - legSide.near] < 0.3) flag('farleg', 'info', 'Far leg mostly hidden: angles use the near leg only.');
   const legScore = mean([takeoffFrame, landingFrame].flatMap((i) => [13, 14, 15, 16].map((k) => w.s[k][i])));
   if (legScore < 0.3) flag('visibility', 'warn', 'Legs poorly tracked at takeoff or landing: check those frames.');
@@ -153,9 +155,17 @@ export function analyzeJump(frames, { heightM = 1.78, fps = NaN, timeScale = 1, 
       minKneeNearFrame: plantM.minKneeNearFrame, minHipNearFrame: plantM.minHipNearFrame,
     },
     nearLeg: legSide.near === 0 ? 'left' : 'right',
+    nearSide: sides.near, // [shoulder, hip, knee, ankle] keypoint ids
+    // Standing mid-hip height above the ankles' rest level: thigh + shank.
+    standingHipY: (scale.segmentsPx.thigh + scale.segmentsPx.shank) / scale.pxPerM,
+    peakHipY: par && par.a < 0 ? par.at(par.vertex) : NaN,
+    toPx: (X, Y) => fromWorld(w.tf, X, Y),
+    // Cleaned pixel tracks (sides repaired, outliers out, short gaps filled).
+    px: { x: tr.x, y: tr.y },
     series: {
       t: w.t,
       hipY,
+      hipX: Float64Array.from({ length: w.n }, (_, i) => mid(S.X[11][i], S.X[12][i])),
       kneeNear: plantM ? plantM.series.near.knee : null,
       hipNear: plantM ? plantM.series.near.hip : null,
     },
@@ -185,4 +195,3 @@ function nearestOf(v, opts) {
 
 const cm = (m) => `${Math.round(m * 100)} cm`;
 
-export { interpAt };

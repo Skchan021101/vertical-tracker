@@ -118,3 +118,21 @@ test('no jump: reports failure instead of inventing one', () => {
   assert.equal(r.ok, false);
   assert.ok(r.flags.some((f) => f.id === 'flight'));
 });
+
+// Real MoveNet Thunder output: tools/make-synth-clip.sh rendered at 240 fps,
+// tracked in the app (headless Chromium). Truth from tools/synth_jump.py.
+test('MoveNet keypoints of the rendered synthetic clip', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { parseKeypointFile } = await import('../js/core/keypoints.js');
+  const kp = parseKeypointFile(await readFile(new URL('./fixtures/synth-240-movenet.json', import.meta.url), 'utf8'));
+  const r = analyzeJump(kp.frames, { fps: kp.fps, timeScale: kp.timeScale });
+  assert.ok(r.ok);
+  assert.ok(frameErr(r.events.tTakeoff, 0.9, 240) <= 1, `takeoff ${r.events.tTakeoff}`);
+  assert.ok(frameErr(r.events.tLanding, 1.5, 240) <= 1, `landing ${r.events.tLanding}`);
+  assert.ok(Math.abs(r.height.flight - 0.441) < 0.01, `flight height ${r.height.flight}`);
+  // Known weak spots on this mannequin (SPEC Decision 8): MoveNet can't keep
+  // the overlapping feet apart in the plant (found ~3 frames late), and its
+  // segments read ~10% long, so the scale and hip rise are off.
+  assert.ok(frameErr(r.events.tPlant, 0.72, 240) <= 5, `plant ${r.events.tPlant}`);
+  assert.ok(Math.abs(r.scale.pxPerM / 170 - 1) < 0.15);
+});

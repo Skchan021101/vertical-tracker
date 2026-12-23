@@ -87,7 +87,13 @@ export function toWorld(tr, pxPerM, ground) {
     }
     X.push(xk); Y.push(yk);
   }
-  return { t: tr.t, n: tr.n, X, Y, s: tr.s, dir, ground };
+  return { t: tr.t, n: tr.n, X, Y, s: tr.s, dir, ground, tf: { c, s, gr, pxPerM, dir } };
+}
+
+// Back from world metres to image pixels (inverse of toWorld).
+export function fromWorld(tf, X, Y) {
+  const xr = tf.dir * X * tf.pxPerM, yr = tf.gr - Y * tf.pxPerM;
+  return [xr * tf.c - yr * tf.s, xr * tf.s + yr * tf.c];
 }
 
 // ---------- contacts and events ----------

@@ -24,7 +24,10 @@ export function frameAt(frames, t) {
 
 export class ReplayPlayer {
   // data: { frames: [{ i, t, kps }], width, height, images?: Blob[], fps, name }
-  constructor(root, data) {
+  // opts: { overlay(ctx, idx, geom, { speedLabel }), onFrame(idx) }
+  constructor(root, data, { overlay = null, onFrame = null } = {}) {
+    this.overlay = overlay;
+    this.onFrame = onFrame;
     this.root = root;
     this.data = data;
     this.frames = data.frames;
@@ -52,6 +55,12 @@ export class ReplayPlayer {
         </select>
         <label class="toggle"><input type="checkbox" data-act="skeleton" checked> Skeleton</label>
       </div>
+      <div class="stepper">
+        <button type="button" class="btn step" data-act="back1" aria-label="Back one frame">−1</button>
+        <div class="finescrub" role="slider" tabindex="0" aria-label="Fine scrub: drag to step frame by frame"
+          aria-valuemin="1" aria-valuemax="${this.frames.length}" aria-valuenow="1"><span>drag to step frames</span></div>
+        <button type="button" class="btn step" data-act="fwd1" aria-label="Forward one frame">+1</button>
+      </div>
       <p class="readout" aria-live="off"></p>`;
     this.canvas = root.querySelector('canvas');
     this.ctx = this.canvas.getContext('2d');
@@ -64,6 +73,31 @@ export class ReplayPlayer {
     this.scrub.addEventListener('input', () => { this.pause(); this.show(+this.scrub.value); });
     root.querySelector('[data-act="speed"]').addEventListener('change', (e) => { this.speed = +e.target.value; if (this.playing) this.play(); });
     root.querySelector('[data-act="skeleton"]').addEventListener('change', (e) => { this.showSkeleton = e.target.checked; this.render(); });
+    root.querySelector('[data-act="back1"]').addEventListener('click', () => { this.pause(); this.show(this.idx - 1); });
+    root.querySelector('[data-act="fwd1"]').addEventListener('click', () => { this.pause(); this.show(this.idx + 1); });
+    // Fine scrub: one frame per 8 px of drag, however long the clip (the
+    // range slider skips frames at 240 fps).
+    this.fine = root.querySelector('.finescrub');
+    const PX_PER_FRAME = 8;
+    let drag = null;
+    this.fine.addEventListener('pointerdown', (e) => {
+      this.pause();
+      this.fine.setPointerCapture(e.pointerId);
+      drag = { x: e.clientX, idx: this.idx };
+    });
+    this.fine.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x;
+      this.fine.style.backgroundPositionX = `${dx}px`;
+      const n = drag.idx + Math.round(dx / PX_PER_FRAME);
+      if (n !== this.idx) this.show(n);
+    });
+    const end = () => { drag = null; };
+    this.fine.addEventListener('pointerup', end);
+    this.fine.addEventListener('pointercancel', end);
+    this.fine.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.stopPropagation(); e.preventDefault(); this.pause(); this.show(this.idx + (e.key === 'ArrowLeft' ? -1 : 1)); }
+    });
     this.onKey = (e) => {
       if (!root.isConnected || e.target.closest?.('input[type=text],input[type=number],select,textarea')) return;
       if (e.key === 'ArrowLeft') { e.preventDefault(); this.pause(); this.show(this.idx - 1); }
@@ -131,6 +165,8 @@ export class ReplayPlayer {
   show(n) {
     this.idx = Math.max(0, Math.min(this.frames.length - 1, n));
     this.scrub.value = String(this.idx);
+    this.fine.setAttribute('aria-valuenow', String(this.idx + 1));
+    this.onFrame?.(this.idx);
     const want = this.idx;
     this.render();
     if (this.images && !this.cache.has(want)) this.bitmap(want).then(() => { if (this.idx === want) this.render(); });
@@ -142,10 +178,16 @@ export class ReplayPlayer {
     if (bmp) this.lastBitmap = bmp;
     drawFrame(this.ctx, this.canvas.width, this.canvas.height, this.data, this.frames[this.idx], bmp, {
       skeleton: this.showSkeleton || !this.images,
-      label: this.label(this.idx),
+      label: this.overlay ? '' : this.label(this.idx),
+      overlay: this.overlay && ((ctx, g) => this.overlay(ctx, this.idx, g, { speedLabel: this.playing ? speedText(this.speed) : '' })),
     });
     const f = this.frames[this.idx];
     this.readout.textContent = `Frame ${this.idx + 1} of ${this.frames.length} · ${(f.t - this.frames[0].t).toFixed(3)} s · video frame #${f.i}`;
+  }
+
+  setOverlay(fn) {
+    this.overlay = fn;
+    this.render();
   }
 
   label(n) {
@@ -159,6 +201,7 @@ export class ReplayPlayer {
     this.pause();
     if (this.idx >= this.frames.length - 1) this.show(0);
     this.playing = true;
+    this.render();
     this.playBtn.setAttribute('aria-label', 'Pause');
     this.playBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
     const startWall = performance.now();
@@ -175,8 +218,10 @@ export class ReplayPlayer {
   }
 
   pause() {
+    const was = this.playing;
     this.playing = false;
     cancelAnimationFrame(this.raf);
+    if (was) this.render();
     this.playBtn.setAttribute('aria-label', 'Play');
     this.playBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
   }
@@ -205,7 +250,12 @@ export class ReplayPlayer {
     const total = Math.max(1, Math.ceil((span / speed) * fps) + 1);
     // Draw the first frame before recording starts so the file doesn't open black.
     const first = await this.bitmap(0);
-    drawFrame(ctx, c.width, c.height, this.data, this.frames[0], first, { skeleton: true, label: this.label(0) });
+    const opts = (idx) => ({
+      skeleton: true,
+      label: this.overlay ? '' : this.label(idx),
+      overlay: this.overlay && ((cx, g) => this.overlay(cx, idx, g, { speedLabel: speedText(speed) })),
+    });
+    drawFrame(ctx, c.width, c.height, this.data, this.frames[0], first, opts(0));
     rec.start(1000);
     const startWall = performance.now();
     for (let n = 0; n < total; n++) {
@@ -213,7 +263,7 @@ export class ReplayPlayer {
       const idx = frameAt(this.frames, t0 + (n / fps) * speed);
       const bmp = await this.bitmap(idx);
       this.prefetch(idx + 1);
-      drawFrame(ctx, c.width, c.height, this.data, this.frames[idx], bmp, { skeleton: true, label: this.label(idx) });
+      drawFrame(ctx, c.width, c.height, this.data, this.frames[idx], bmp, opts(idx));
       onProgress?.(n + 1, total);
       const wait = startWall + ((n + 1) * 1000) / fps - performance.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -225,8 +275,12 @@ export class ReplayPlayer {
   }
 }
 
-// Draws one frame (image if any, skeleton, time label) to fill w x h.
-export function drawFrame(ctx, w, h, data, frame, bitmap, { skeleton = true, label = '' } = {}) {
+function speedText(s) {
+  return SPEEDS.find((x) => x.v === s)?.label ?? `${s}×`;
+}
+
+// Draws one frame (image if any, skeleton, overlay, time label) to fill w x h.
+export function drawFrame(ctx, w, h, data, frame, bitmap, { skeleton = true, label = '', overlay = null } = {}) {
   ctx.fillStyle = '#0d1418';
   ctx.fillRect(0, 0, w, h);
   const k = Math.min(w / data.width, h / data.height);
@@ -236,6 +290,7 @@ export function drawFrame(ctx, w, h, data, frame, bitmap, { skeleton = true, lab
     const lw = Math.max(2, Math.min(w, h) / 160);
     drawSkeleton(ctx, frame.kps, { k, ox, oy, lineWidth: lw });
   }
+  if (overlay) overlay(ctx, { k, ox, oy, w, h });
   if (label) {
     const fs = Math.max(12, Math.round(Math.min(w, h) / 22));
     ctx.font = `600 ${fs}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
