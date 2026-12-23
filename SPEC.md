@@ -117,8 +117,10 @@ Where a later decision changes it, the decision is recorded in **Decisions** and
      stand close together; the plant can be corrected by hand, and a plant with almost no hip drop after it is flagged.
    - **Takeoff and landing** are when both ankles are more than 6 cm above their rest level, interpolated between
      frames (toe last, toe first). Risk: on a real jump the ankle may already be higher than 6 cm while the toes are
-     still down, which makes takeoff early, landing late and flight short. Tune this line from the user's manual
-     picks on the 5 test clips.
+     still down, which makes takeoff early, landing late and flight long, so the height reads high. On a synthetic
+     jump whose ankles rise 10 cm at toe-off, takeoff came 5 frames early, landing 6 frames late and the height
+     51 cm for 44 at 240 fps, with no flag: hip rise inflates too, because it is measured from the same takeoff
+     time. Tune this line from the user's manual picks on the 5 test clips.
    - **Hip parabola:** used for the peak, the hip-rise height (arc vertex minus arc at takeoff), the gravity check
      and the landing-posture flag. It does not refine takeoff and landing: near toe-off the hip leaves the arc too
      gradually to time it.
