@@ -19,7 +19,8 @@ import { MIN_RELIABLE_FPS } from './keypoints.js';
 
 export const SMOOTH_HZ = 12;          // low-pass cut-off within each segment
 export const DISAGREE_M = 0.05;      // flag when the two heights differ by more
-export const LANDING_DROP_M = 0.03;  // hip this much lower at landing = bent-knee landing
+export const LANDING_DROP_M = 0.04;  // hip this much lower at landing = bent-knee landing (Decision 7: 3-5 cm;
+                                     // the mannequin's symmetric landing read up to 3 cm through MoveNet)
 const SIDES = [[5, 11, 13, 15], [6, 12, 14, 16]]; // shoulder, hip, knee, ankle
 
 // frames: [{ i, t, kps }] (t in real seconds). opts: { heightM, fps,

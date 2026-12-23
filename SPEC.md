@@ -135,8 +135,8 @@ Where a later decision changes it, the decision is recorded in **Decisions** and
    - **Leg naming:** the near leg is the one the model is more confident about, not by contact order.
    - **Manual correction:** the user can set plant, takeoff and landing on any frame; the picks are saved in the
      keypoint file as `manual`, and the screen shows detected against chosen frames, for the Phase 1 acceptance check.
-   - **Confidence flags:** frame rate under 60, heights differing by more than 5 cm, hips more than 3 cm lower at
-     landing, g outside 0.8–1.25 of 9.81 (with the slow-motion factor that would fit), no plant found or an
+   - **Confidence flags:** frame rate under 60, heights differing by more than 5 cm, hips more than 4 cm lower at
+     landing (3 cm fired on the mannequin's symmetric landing), g outside 0.8–1.25 of 9.81 (with the slow-motion factor that would fit), no plant found or an
      implausible plant, far leg hidden, legs poorly tracked at takeoff or landing, left/right swaps fixed, events set
      by hand.
 

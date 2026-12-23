@@ -18,11 +18,6 @@ export function makeOverlay(res, frames) {
   const { px, events: ev } = res;
   const [sh, hip, knee, ank] = res.nearSide;
   const P = (k, i) => [px.x[k][i], px.y[k][i]];
-  const midHip = (i) => {
-    const a = P(11, i), b = P(12, i);
-    if (isNum(a[0]) && isNum(b[0])) return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    return isNum(a[0]) ? a : b;
-  };
 
   return function draw(ctx, idx, g, opts = {}) {
     const S = (p) => [g.ox + p[0] * g.k, g.oy + p[1] * g.k];
@@ -40,7 +35,8 @@ export function makeOverlay(res, frames) {
         ctx.beginPath();
         let started = false;
         for (let i = ev.takeoffFrame; i <= end; i++) {
-          const m = midHip(i);
+          // Smoothed hip (flight is its own segment, so this is the arc).
+          const m = res.toPx(res.series.hipX[i], res.series.hipY[i]);
           if (!isNum(m[0])) continue;
           const [x, y] = S(m);
           if (started) ctx.lineTo(x, y); else { ctx.moveTo(x, y); started = true; }
