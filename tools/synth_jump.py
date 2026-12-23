@@ -3,8 +3,12 @@
 frames on stdout, for end-to-end tests of the tracking pipeline when no real
 clip is at hand. Pipe into ffmpeg; see tools/make-synth-clip.sh.
 
-Known truth: takeoff at 0.900 s, landing at 1.500 s (flight 0.600 s, so
-jump height g t^2 / 8 = 44.1 cm). Athlete 178 cm. Facing right.
+Known truth (tests/helpers/synth.mjs uses the same kinematics):
+  penultimate contact 0.600 s (far foot), plant contact 0.720 s (near foot),
+  lowest hip 0.780 s, takeoff 0.900 s, landing 1.500 s
+  (flight 0.600 s, so jump height g t^2 / 8 = 44.1 cm).
+Athlete 178 cm with Winter's segment proportions. Facing right, so the camera
+sees the left side.
 """
 import math
 import sys
@@ -18,8 +22,9 @@ GROUND = 500       # ground line, px
 G = 981.0          # cm/s^2
 T_OFF, T_LAND = 0.90, 1.50
 
-THIGH, SHANK, ANKLE_H = 45.0, 45.0, 8.0
-TORSO, UPPER, FORE = 52.0, 30.0, 28.0
+# Winter (2009) segment lengths as fractions of body height 178 cm.
+THIGH, SHANK, ANKLE_H = 0.245 * 178, 0.246 * 178, 0.039 * 178
+TORSO, UPPER, FORE = 0.288 * 178, 0.186 * 178, 0.146 * 178
 HEAD_R = 11.0
 STAND_HIP = THIGH + SHANK + ANKLE_H   # hip height standing, cm
 
@@ -58,10 +63,10 @@ def hip_y(t):  # hip height above ground, cm
                      (2.0, STAND_HIP - 2), (2.2, STAND_HIP - 2)])
 
 
-# Foot (ankle) paths: (t, x, lift). Lift > 0 means in the air.
-NEAR = [(0, 40, 0), (0.12, 40, 0), (0.24, 120, 18), (0.35, 175, 0), (0.6, 175, 0), (0.66, 262, 10),
-        (0.72, 268, 0), (0.88, 268, 0), (0.9, 266, 1)]
-FAR = [(0, 95, 0), (0.05, 95, 0), (0.2, 95, 0), (0.4, 160, 22), (0.6, 252, 0), (0.88, 252, 0), (0.9, 252, 1)]
+# Foot (ankle) paths: (t, x, lift). Each key ends a segment; lift is the peak
+# height of that segment's swing (0 = the foot stays on the ground).
+NEAR = [(0, 40, 0), (0.12, 40, 0), (0.35, 175, 18), (0.6, 175, 0), (0.72, 268, 12), (0.9, 268, 0)]
+FAR = [(0, 95, 0), (0.2, 95, 0), (0.6, 252, 22), (0.9, 252, 0)]
 
 
 def foot(t, path, side):
@@ -76,8 +81,7 @@ def foot(t, path, side):
     for (t0, x0, l0), (t1, x1, l1) in zip(path, path[1:]):
         if t <= t1:
             u = (t - t0) / (t1 - t0)
-            lift = math.sin(math.pi * u) * max(l0, l1) if l1 > 0 or l0 > 0 else 0
-            return lerp(x0, x1, ease(u)), ANKLE_H + lift
+            return lerp(x0, x1, swing(u)), ANKLE_H + math.sin(math.pi * u) * l1
     return path[-1][1], ANKLE_H
 
 
@@ -89,6 +93,20 @@ def arm_angle(t):  # degrees from straight down, positive = forward
 
 def lean(t):  # trunk lean forward, degrees
     return keyed(t, [(0, 12), (0.6, 18), (0.78, 32), (0.9, 8), (1.5, 5), (1.65, 22), (2.0, 8), (2.2, 6)])
+
+
+def swing(u):
+    """Starts at rest, still moving at foot strike: each touchdown is exact."""
+    return 0.7 * u * u * (3 - 2 * u) + 0.3 * u
+
+
+def reach(hip, ank):
+    """A leg can't be longer than thigh + shank: past that the heel lifts and
+    the ankle rises toward the hip (up on the toes at takeoff and landing)."""
+    L = THIGH + SHANK - 0.01
+    dx, dy = ank[0] - hip[0], ank[1] - hip[1]
+    d = math.hypot(dx, dy)
+    return ank if d <= L else (hip[0] + dx * L / d, hip[1] + dy * L / d)
 
 
 def px(x, y):
@@ -128,7 +146,7 @@ def frame(t):
     shoe = (240, 240, 240)
 
     def leg(side, col_skin, col_shorts):
-        ank = foot(t, NEAR if side == 'near' else FAR, side)
+        ank = reach(hip, foot(t, NEAR if side == 'near' else FAR, side))
         k = knee(hip, ank, THIGH, SHANK)
         P = lambda p: px(*p)
         capsule(d, P(hip), P(k), 17 * K, col_shorts)
