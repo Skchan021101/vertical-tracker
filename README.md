@@ -48,7 +48,9 @@ npm test
 
 `tools/make-fixtures.sh` rebuilds the tiny test clips in `tests/fixtures/` (needs ffmpeg).
 `tools/make-synth-clip.sh out.mp4 240` renders a synthetic 240 fps jump with known takeoff and landing times, for
-end-to-end checks when no real clip is at hand.
+end-to-end checks when no real clip is at hand. `tools/track-clip.cjs` tracks a clip in the app in headless Chromium
+and saves its keypoints. `node tools/compare-events.mjs *_keypoints.json` scores the automatic takeoff, landing and
+plant against the frames you picked by hand in "Correct the events".
 
 ## Credits
 

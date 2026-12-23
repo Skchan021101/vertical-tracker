@@ -120,7 +120,7 @@ Where a later decision changes it, the decision is recorded in **Decisions** and
      still down, which makes takeoff early, landing late and flight long, so the height reads high. On a synthetic
      jump whose ankles rise 10 cm at toe-off, takeoff came 5 frames early, landing 6 frames late and the height
      51 cm for 44 at 240 fps, with no flag: hip rise inflates too, because it is measured from the same takeoff
-     time. Tune this line from the user's manual picks on the 5 test clips.
+     time. Tune this line from the user's manual picks on the 5 test clips. *Replaced by Decision 9.*
    - **Hip parabola:** used for the peak, the hip-rise height (arc vertex minus arc at takeoff), the gravity check
      and the landing-posture flag. It does not refine takeoff and landing: near toe-off the hip leaves the arc too
      gradually to time it.
@@ -141,6 +141,41 @@ Where a later decision changes it, the decision is recorded in **Decisions** and
      landing (3 cm fired on the mannequin's symmetric landing), g outside 0.8–1.25 of 9.81 (with the slow-motion factor that would fit), no plant found or an
      implausible plant, far leg hidden, legs poorly tracked at takeoff or landing, left/right swaps fixed, events set
      by hand.
+9. **Takeoff and landing from the kink in the ankle's path** (2026-12-23, after the user asked for the Decision 8
+   risk to be fixed). The 6 cm line is now only a first guess; each moment is then the corner in the lower ankle's
+   height where it stops rolling round the ball of the foot and starts moving with the body (takeoff), or the
+   reverse (landing). Every point on the foot changes motion at that instant, so the timing does not depend on
+   where on the foot the model puts its ankle point; a height line does.
+   - **Method:** at each candidate time, a least-squares fit over the nearby frames: a curve on the airborne side
+     (the legs tuck and reach in the air), plus a jump in slope at the candidate. Takeoff fits 60 ms either side,
+     with a curve on the ground side too (the heel rises smoothly); landing fits only 25 ms after touchdown, because
+     the heel can slam down within 40 ms of the toes. The kink is the first candidate, working outward from the
+     flight, whose slope jump is at least 0.5 m/s, 3 standard errors, and half the biggest one nearby, refined
+     between frames.
+   - **Physical limits:** a kink only counts where the fitted ankle is between its standing level and 0.078 × body
+     height above it (14 cm for 178 cm: up on the tip of the toes, from Winter's foot proportions). Higher is the
+     legs moving in the air; lower is the tracker.
+   - **Test feet are now real feet.** The synthetic foot used to keep the ankle below 6 cm, so the tests never
+     exercised the risk. It now rolls up onto the ball before takeoff and lands toes first, with the foot size and
+     angles varied (ankle 3–14 cm up at toe-off). The mannequin clip is rendered from the same poses.
+   - **Results on synthetic keypoints**, on 24 random feet not seen while building it (old line in brackets), at
+     120–240 fps: the average height error is 0 to +2 cm (old +1.5 to +5 cm, reading high); the median error is
+     1 cm without jitter (old 3.4–3.9 cm) and 2–3.5 cm with 1–2 cm of jitter (old 3–4 cm). The bias is gone, but
+     the worst 10% are no better under jitter: 8–10 cm off (old 8–11 cm), from a takeoff or landing 5–10 frames
+     out. Without jitter, 90% of takeoffs are within 1 frame; landings on feet whose heel slams down fast can be
+     up to 8–11 frames late. At 60 and 30 fps one frame is 17–33 ms, so heights scatter by 2–4 cm, more with jitter.
+   - **Results on MoveNet output** (two rendered mannequins): the old line did better. Flat-foot mannequin: height
+     +0.7 cm (old −0.3). Rolling-foot mannequin: takeoff right for both, but landing 8 frames early and height
+     −4.5 cm (old −1.6): about 50 ms before touchdown MoveNet's ankle point slides 5 cm down the drawn shoe, which
+     bends its path like a touchdown. A real ankle may track better than a cartoon one, but this is unproven.
+   - **So both timings are kept** (`auto.threshold` in the result), and when they give heights 2 cm or more apart
+     the result says so and shows both. The same warning appears when no clear kink is found and the line was used.
+     `tools/compare-events.mjs` scores both against the hand picks in saved keypoint files: the user's 5 test clips
+     decide which one stays the default.
+   - **Known limits:** a heel that slams down within about 40 ms of the toes can merge the two corners and put the
+     landing at the heel (up to 7 frames late); a toe-off at the very top of the 14 cm range can be missed. Hip rise
+     moves with takeoff timing at the hip's takeoff speed (about 1.2 cm per frame at 240 fps).
+   - **Also seen:** on the rolling-foot mannequin MoveNet puts the plant 14 frames late (the plant check flags it).
 
 ## Research notes (2026-12-19)
 
@@ -331,9 +366,11 @@ Done when: a 240 fps phone clip processes end to end and the overlay tracks the 
 Done when: on 5 test clips, takeoff and landing frames are within 1 frame of the user's manual pick, and flight-time
 height is within 2 cm of a hand-counted frame calculation.
 *Also: the Phase 1 result-screen additions in Decisions 6 and the techniques in Decisions 7; as built: Decisions 8.*
-*Checked on synthetic keypoints (takeoff and landing within 1 frame at 30–240 fps, with jitter, swaps and dropped
-points) and on MoveNet output from a rendered mannequin clip (takeoff 0.4 frame, landing 0.15 frame, flight-time
-height 43.8 cm for 44.1; plant 3 frames late). Waiting for the user's 5 real clips with manual picks.*
+*Checked on synthetic keypoints with feet that roll onto the toes (Decision 9: on the default foot without jitter,
+takeoff and landing within 1 frame; on random feet the average height error is within 2 cm, but with jitter 1 event
+in 10 is 5–10 frames off, so not yet the 1-frame target) and on MoveNet output from
+two rendered mannequins (one good, one with the landing 8 frames early and flagged; plant 3 and 14 frames late).
+Waiting for the user's 5 real clips with manual picks; `tools/compare-events.mjs` scores them.*
 
 ### Phase 2: approach
 

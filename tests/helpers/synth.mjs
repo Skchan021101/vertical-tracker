@@ -1,25 +1,36 @@
-// Synthetic MoveNet-style keypoints for a side-view approach jump with known
-// event times. Same kinematics as tools/synth_jump.py (which renders it as a
-// video), so tests here and the rendered clip share one ground truth.
+// Synthetic side-view approach jump with known event times, for tests.
+// The single source of the synthetic kinematics: tools/synth-poses.mjs dumps
+// these poses and tools/synth_jump.py only draws them, so the rendered clip
+// and the tests share one ground truth.
 //
 // Athlete faces right (+x), so the camera sees the left side: left = near.
-// Coordinates are image pixels (y down), K px per cm, ground at y = GROUND.
+// poseCm works in cm with y up from the floor; synthFrames returns MoveNet-
+// style keypoints in image pixels (y down), K px per cm, floor at y = GROUND.
+//
+// Feet are rigid: at push-off the foot rolls up onto the ball (the heel
+// lifts and the ankle swings up on an arc around the ball) until the toes
+// leave the ground at takeoff; at landing the toes touch first and the heel
+// drops. How high the ankle is at toe-off depends on the foot (toeD, the
+// ankle-to-ball distance) and the push-off angle (toeAngle).
 
 const K = 1.7, GROUND = 500;
 const G = 981; // cm/s^2
 const H = 178; // cm
 const THIGH = 0.245 * H, SHANK = 0.246 * H, ANKLE_H = 0.039 * H;
 const TORSO = 0.288 * H, UPPER = 0.186 * H, FORE = 0.146 * H;
-const STAND_HIP = THIGH + SHANK + ANKLE_H;
+const LEG = THIGH + SHANK;
+const STAND_HIP = LEG + ANKLE_H;
 export const T_OFF = 0.9;
 const T_LAND0 = 1.5;
 const V0 = (G * (T_LAND0 - T_OFF)) / 2; // takeoff speed of the hip, cm/s
+const BLEND = 0.1; // s for the legs to go from "with the body" to hanging
 
 const lerp = (a, b, u) => a + (b - a) * u;
+const clamp01 = (u) => Math.max(0, Math.min(1, u));
 // Swing profile: starts at rest, still moving when the foot strikes (a real
 // footfall stops abruptly), so each touchdown has an exact time.
 const swing = (u) => 0.7 * u * u * (3 - 2 * u) + 0.3 * u;
-const ease = (u) => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
+const ease = (u) => { u = clamp01(u); return u * u * (3 - 2 * u); };
 function keyed(t, keys) {
   if (t <= keys[0][0]) return keys[0][1];
   for (let k = 1; k < keys.length; k++) {
@@ -28,61 +39,129 @@ function keyed(t, keys) {
   }
   return keys[keys.length - 1][1];
 }
+// Cubic Hermite from (t0, p0, slope m0) to (t1, p1, slope m1).
+function hermite(t, t0, p0, m0, t1, p1, m1) {
+  const h = t1 - t0, u = (t - t0) / h, u2 = u * u, u3 = u2 * u;
+  return (2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * h * m0 + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * h * m1;
+}
+// Rotate (x, y) clockwise by a (y up): what a foot does when the heel lifts.
+const rotCW = ([x, y], a) => [x * Math.cos(a) + y * Math.sin(a), -x * Math.sin(a) + y * Math.cos(a)];
 
-// Foot paths: [t, x, lift]; each key ends a segment, lift = peak swing height.
+// Foot paths before takeoff: [t, x, lift]; each key ends a segment, lift =
+// peak swing height. x is the ankle's x with the foot flat.
 const NEAR = [[0, 40, 0], [0.12, 40, 0], [0.35, 175, 18], [0.6, 175, 0], [0.72, 268, 12], [0.9, 268, 0]];
 const FAR = [[0, 95, 0], [0.2, 95, 0], [0.6, 252, 22], [0.9, 252, 0]];
+const LAND_X = { near: 8, far: -6 }; // landing ankle x relative to the hip
 
-export function makeJump({ landDrop = 0 } = {}) {
-  // landDrop (cm): hip lands this much lower than it took off (bent knees),
-  // which lengthens the flight: the hip falls h + landDrop after the apex.
-  const tUp = V0 / G;
-  const rise = (V0 * V0) / (2 * G);
-  const tDown = Math.sqrt((2 * (rise + landDrop)) / G);
-  const tLand = T_OFF + tUp + tDown;
+export function makeJump({
+  landDrop = 0,      // cm: hips land this much lower than at takeoff (bent knees)
+  toeD = 13,         // cm: ankle to ball of the foot, horizontally, foot flat
+  toeAngle = 55,     // deg: foot angle when the toes leave the ground
+  heelRise = 0.12,   // s: heel lift before takeoff
+  landAngle = null,  // deg: foot angle at touchdown (default 0.8 x toeAngle)
+  heelDrop = 0.08,   // s: heel lowering after touchdown
+} = {}) {
+  const R = Math.hypot(toeD, ANKLE_H), phi0 = Math.atan2(ANKLE_H, toeD);
+  const thTo = (toeAngle * Math.PI) / 180;
+  const thLand = ((landAngle ?? 0.8 * toeAngle) * Math.PI) / 180;
+  // Ankle (cm, y up) for a foot pivoting on the ball at P, foot angle th.
+  const onBall = (P, th) => [P[0] - R * Math.cos(phi0 + th), R * Math.sin(phi0 + th)];
+  const pathX = (path) => path[path.length - 1][1];
+  const ballTo = { near: [pathX(NEAR) + toeD, 0], far: [pathX(FAR) + toeD, 0] };
+  const ankTo = { near: onBall(ballTo.near, thTo), far: onBall(ballTo.far, thTo) };
+
+  // Hip at takeoff: legs straight (0.3 cm short of full length) to the
+  // farther-reaching ankle.
+  const HIPX_TO = 262;
+  const reachY = (ank, hx) => ank[1] + Math.sqrt((LEG - 0.3) ** 2 - (ank[0] - hx) ** 2);
+  const hipTo = Math.min(reachY(ankTo.near, HIPX_TO), reachY(ankTo.far, HIPX_TO));
+  // Flight: hip parabola from hipTo at V0. Landing when the hips are
+  // landDrop below takeoff height.
+  const tDown = (V0 + Math.sqrt(V0 * V0 + 2 * G * landDrop)) / G;
+  const tLand = T_OFF + tDown;
+  const hipLand = hipTo - landDrop;
+  const vLand = V0 - G * tDown; // negative
   const shift = tLand - T_LAND0; // later keys move by this much
   const after = (keys) => keys.map(([t, v]) => [t > T_LAND0 - 1e-9 ? t + shift : t, v]);
 
   const hipX = (t) => (t >= T_OFF && t <= tLand)
-    ? 262 + ((t - T_OFF) / (tLand - T_OFF)) * 30
-    : keyed(t, after([[0, 70], [0.6, 230], [0.78, 250], [0.9, 262], [1.5, 292], [1.8, 300], [2.2, 300]]));
+    ? HIPX_TO + ((t - T_OFF) / (tLand - T_OFF)) * 30
+    : keyed(t, after([[0, 70], [0.6, 230], [0.78, 250], [0.9, HIPX_TO], [1.5, 292], [1.8, 300], [2.2, 300]]));
+  const LOW_T = 0.78, LOW = STAND_HIP - 36;
   const hipY = (t) => {
-    if (t >= T_OFF && t <= tLand) { const s = t - T_OFF; return STAND_HIP + 4 + V0 * s - (G * s * s) / 2; }
+    if (t >= T_OFF && t <= tLand) { const s = t - T_OFF; return hipTo + V0 * s - (G * s * s) / 2; }
+    // Hip speed is continuous through takeoff and landing.
+    if (t > LOW_T && t < T_OFF) return hermite(t, LOW_T, LOW, 0, T_OFF, hipTo, V0);
+    if (t > tLand && t < tLand + 0.15) return hermite(t, tLand, hipLand, vLand, tLand + 0.15, STAND_HIP - 26 - landDrop, 0);
     return keyed(t, after([[0, STAND_HIP - 6], [0.2, STAND_HIP - 4], [0.4, STAND_HIP - 12], [0.6, STAND_HIP - 18],
-      [0.78, STAND_HIP - 36], [0.9, STAND_HIP + 4], [1.5, STAND_HIP + 4 - landDrop], [1.65, STAND_HIP - 26 - landDrop],
-      [2.0, STAND_HIP - 2], [2.2, STAND_HIP - 2]]));
+      [LOW_T, LOW], [0.9, hipTo], [1.5, hipLand], [1.65, STAND_HIP - 26 - landDrop], [2.0, STAND_HIP - 2], [2.2, STAND_HIP - 2]]));
   };
-  const foot = (t, path, side) => {
-    if (t > T_OFF && t < tLand) {
-      const u = (t - T_OFF) / (tLand - T_OFF);
-      // Feet hang 10 cm above their rest level at takeoff and touchdown (toes
-      // last and first); with a deep landing the legs are bent, so the feet
-      // rise relative to the hip by landDrop over the flight.
-      return [hipX(t) + (side === 'near' ? 6 : -4) - 10 * Math.sin(Math.PI * u), hipY(t) - (THIGH + SHANK) + 6 + 6 * Math.sin(Math.PI * u) + landDrop * u];
+
+  // Landing: toes touch first with the foot at thLand on a ball ahead of
+  // where the ankle comes to rest.
+  const ballLand = { near: [hipX(tLand) + LAND_X.near + toeD, 0], far: [hipX(tLand) + LAND_X.far + toeD, 0] };
+  const ankLand = { near: onBall(ballLand.near, thLand), far: onBall(ballLand.far, thLand) };
+
+  // Legs hanging under the hip in mid-flight (u = 0..1 through the flight).
+  const hanging = (t, side) => {
+    const u = (t - T_OFF) / (tLand - T_OFF);
+    return [hipX(t) + (side === 'near' ? 6 : -4) - 10 * Math.sin(Math.PI * u),
+      hipY(t) - LEG + 8 + 6 * Math.sin(Math.PI * u) + landDrop * u];
+  };
+
+  // Ankle position and foot angle (rad) for one side at time t.
+  const foot = (t, side) => {
+    const path = side === 'near' ? NEAR : FAR;
+    if (t >= tLand) { // toes down, heel dropping, then flat
+      const u = clamp01((t - tLand) / heelDrop);
+      const th = thLand * (1 - u) ** 2;
+      return { ank: onBall(ballLand[side], th), th, ground: true };
     }
-    if (t >= tLand) return [hipX(tLand) + (side === 'near' ? 8 : -6), ANKLE_H];
-    if (t <= path[0][0]) return [path[0][1], ANKLE_H];
+    if (t > T_OFF) { // airborne: leave with the body, hang, meet the ground with the body
+      const rigidOff = [ankTo[side][0] + hipX(t) - HIPX_TO, ankTo[side][1] + hipY(t) - hipTo];
+      const rigidOn = [ankLand[side][0] + hipX(t) - hipX(tLand), ankLand[side][1] + hipY(t) - hipLand];
+      const hang = hanging(t, side);
+      const wOff = ease((t - T_OFF) / BLEND), wOn = ease((tLand - t) / BLEND);
+      const a = [lerp(rigidOff[0], hang[0], wOff), lerp(rigidOff[1], hang[1], wOff)];
+      const ank = [lerp(rigidOn[0], a[0], wOn), lerp(rigidOn[1], a[1], wOn)];
+      return { ank, th: lerp(thLand, thTo, wOn), ground: false };
+    }
+    if (t > T_OFF - heelRise) { // heel rising, pivoting on the ball
+      const u = (t - (T_OFF - heelRise)) / heelRise;
+      const th = thTo * u * u;
+      return { ank: onBall(ballTo[side], th), th, ground: true };
+    }
+    if (t <= path[0][0]) return { ank: [path[0][1], ANKLE_H], th: 0, ground: true };
     for (let k = 1; k < path.length; k++) {
       const [t0, x0] = path[k - 1], [t1, x1, l1] = path[k];
-      if (t <= t1) { const u = (t - t0) / (t1 - t0); return [lerp(x0, x1, swing(u)), ANKLE_H + Math.sin(Math.PI * u) * l1]; }
+      if (t <= t1) {
+        const u = (t - t0) / (t1 - t0);
+        return { ank: [lerp(x0, x1, swing(u)), ANKLE_H + Math.sin(Math.PI * u) * l1], th: 0, ground: l1 === 0 };
+      }
     }
-    return [path[path.length - 1][1], ANKLE_H];
+    return { ank: [pathX(path), ANKLE_H], th: 0, ground: true };
   };
+
   const armAngle = (t) => {
-    const swing = 25 * Math.sin((2 * Math.PI * t) / 0.6);
-    return t > 0.45 ? keyed(t, after([[0, swing], [0.45, 20], [0.62, -70], [0.75, -75], [0.9, 150], [1.2, 165], [1.5, 60], [1.8, 10], [2.2, 5]])) : swing;
+    const sw = 25 * Math.sin((2 * Math.PI * t) / 0.6);
+    return t > 0.45 ? keyed(t, after([[0, sw], [0.45, 20], [0.62, -70], [0.75, -75], [0.9, 150], [1.2, 165], [1.5, 60], [1.8, 10], [2.2, 5]])) : sw;
   };
   const lean = (t) => keyed(t, after([[0, 12], [0.6, 18], [0.78, 32], [0.9, 8], [1.5, 5], [1.65, 22], [2.0, 8], [2.2, 6]]));
 
-  // Up on the toes when the leg can't reach: the ankle rises toward the hip.
+  // In the run-up a trailing leg can't reach its foot: the heel lifts and
+  // the ankle comes up toward the hip (a running step's toe-off).
   const reach = (hip, ank) => {
-    const L = THIGH + SHANK - 0.01;
-    const dx = ank[0] - hip[0], dy = ank[1] - hip[1], d = Math.hypot(dx, dy);
+    const L = LEG - 0.01, dx = ank[0] - hip[0], dy = ank[1] - hip[1], d = Math.hypot(dx, dy);
     return d <= L ? ank : [hip[0] + (dx * L) / d, hip[1] + (dy * L) / d];
   };
-  const knee = (hip, ank) => {
+  // From heel rise to the heel back down, the feet follow the foot model
+  // exactly; maxReach records how far a leg would have to over-stretch there.
+  let maxReach = 0;
+  const knee = (hip, ank, t) => {
     const dx = ank[0] - hip[0], dy = ank[1] - hip[1];
-    const d = Math.min(Math.hypot(dx, dy), THIGH + SHANK - 0.01);
+    const raw = Math.hypot(dx, dy);
+    if (t >= T_OFF - heelRise && t <= tLand + heelDrop) maxReach = Math.max(maxReach, raw - LEG);
+    const d = Math.min(raw, LEG - 0.01);
     const a = Math.atan2(dy, dx);
     const off = Math.acos(Math.max(-1, Math.min(1, (THIGH * THIGH + d * d - SHANK * SHANK) / (2 * THIGH * d))));
     const c1 = [hip[0] + THIGH * Math.cos(a + off), hip[1] + THIGH * Math.sin(a + off)];
@@ -90,7 +169,8 @@ export function makeJump({ landDrop = 0 } = {}) {
     return c1[0] > c2[0] ? c1 : c2;
   };
 
-  // Pose at time t, in cm (y up).
+  // Pose at time t, in cm (y up from the floor). Feet: heel, ball and toe
+  // tip, for drawing; on the ground the toes stay flat on the floor.
   function poseCm(t) {
     const hip = [hipX(t), hipY(t)];
     const ln = (lean(t) * Math.PI) / 180;
@@ -98,8 +178,13 @@ export function makeJump({ landDrop = 0 } = {}) {
     const head = [sho[0] + 22 * Math.sin(ln * 0.6) + 4, sho[1] + 22 * Math.cos(ln * 0.6)];
     const legs = {};
     for (const side of ['near', 'far']) {
-      const ank = reach(hip, foot(t, side === 'near' ? NEAR : FAR, side));
-      legs[side] = { knee: knee(hip, ank), ank };
+      const f = foot(t, side);
+      if (t < T_OFF - heelRise) f.ank = reach(hip, f.ank);
+      const add = (o) => { const r = rotCW(o, f.th); return [f.ank[0] + r[0], f.ank[1] + r[1]]; };
+      const heel = add([-5, -ANKLE_H + 1.5]);
+      const ball = add([toeD, -ANKLE_H]);
+      const toe = f.ground && f.th > 0 ? [ball[0] + 6, ball[1] + 0.5] : add([toeD + 6, -ANKLE_H + 0.5]);
+      legs[side] = { knee: knee(hip, f.ank, t), ank: f.ank, heel, ball, toe };
     }
     const a = (armAngle(t) * Math.PI) / 180;
     const elb = [sho[0] + UPPER * Math.sin(a), sho[1] - UPPER * Math.cos(a)];
@@ -110,11 +195,12 @@ export function makeJump({ landDrop = 0 } = {}) {
 
   return {
     tLand, poseCm,
+    reachCheck: () => maxReach,
     truth: {
-      penultimate: 0.6, plant: 0.72, lowest: 0.78, takeoff: T_OFF, landing: tLand,
+      penultimate: 0.6, plant: 0.72, lowest: LOW_T, takeoff: T_OFF, landing: tLand,
       flightTime: tLand - T_OFF,
-      hipRise: rise / 100, // m
-      standHip: STAND_HIP / 100,
+      hipRise: (V0 * V0) / (2 * G) / 100, // m
+      toeOffRise: (ankTo.near[1] - ANKLE_H) / 100, // m, ankle above its rest level at toe-off
       heightM: H / 100,
     },
   };
@@ -130,9 +216,10 @@ function rng(seed) {
 // MoveNet-format frames: [{ i, t, kps: 17 x [x, y, score] }] in pixels.
 // noise: px standard deviation; swaps: [[from, to]] frame ranges where the
 // model swaps left / right legs; dropouts: [[from, to, [kp...]]] frames where
-// those keypoints get a low score and a wild position.
-export function synthFrames({ fps = 240, duration = 2.2, noise = 0, seed = 1, swaps = [], dropouts = [], landDrop = 0, t0 = 0 } = {}) {
-  const jump = makeJump({ landDrop });
+// those keypoints get a low score and a wild position. Other options go to
+// makeJump (landDrop, toeD, toeAngle, ...).
+export function synthFrames({ fps = 240, duration = 2.2, noise = 0, seed = 1, swaps = [], dropouts = [], t0 = 0, ...jumpOpts } = {}) {
+  const jump = makeJump(jumpOpts);
   const n = Math.round(duration * fps);
   const rand = rng(seed);
   const P = ([x, y]) => [x * K, GROUND - y * K];
@@ -163,5 +250,7 @@ export function synthFrames({ fps = 240, duration = 2.2, noise = 0, seed = 1, sw
     }
     frames.push({ i, t, kps });
   }
-  return { frames, truth: jump.truth, fps, width: 960, height: 540 };
+  return { frames, truth: jump.truth, fps, width: 960, height: 540, reach: jump.reachCheck() };
 }
+
+export const SYNTH = { K, GROUND, H, ANKLE_H };
