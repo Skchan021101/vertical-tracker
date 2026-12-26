@@ -19,5 +19,7 @@ measures the jump. **`SPEC.md` is the source of truth**: goal, metrics, filming 
 
 - `npm test` runs the Node unit tests (pure modules in `js/core/`, fixtures in `tests/fixtures/`).
 - `npm start` serves the app at http://localhost:8080.
-- `tools/make-synth-clip.sh out.mp4 240` renders a synthetic jump with known takeoff (0.900 s) and landing (1.500 s).
+- `tools/make-synth-clip.sh out.mp4 240` renders a synthetic jump with known takeoff (0.900 s) and landing (1.500 s);
+  its poses come from `tests/helpers/synth.mjs`. `tools/track-clip.cjs` runs MoveNet on a clip headless.
+- `node tools/compare-events.mjs FILE...` scores automatic events against the hand picks in saved keypoint files.
 - Bump `CACHE` in `sw.js` and list new files in its `SHELL` when adding or renaming app files.
