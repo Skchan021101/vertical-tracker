@@ -13,11 +13,11 @@ import { cleanTracks, nearChain, LEG_CHAINS } from './clean.js';
 import { bodyScale, mid } from './scale.js';
 import { groundLine, toWorld, footContacts, findFlight, findPlant, fromWorld } from './phases.js';
 import { smoothSegments, fitParabola, isNum, mean } from './signal.js';
-import { heightFromFlight, heightFromHipRise, gravityCheck } from './metrics/height.js';
+import { G, heightFromFlight, heightFromHipRise, gravityCheck } from './metrics/height.js';
 import { plantMetrics } from './metrics/plant.js';
 import { MIN_RELIABLE_FPS } from './keypoints.js';
 
-export const EVENTS_DISAGREE_M = 0.02; // warn when path and height timings give heights this far apart
+export const HEIGHT_PM_WARN = 0.035; // m, warn when the flight-time height's ± (2 sd) shows as 4 cm or more
 export const SMOOTH_HZ = 12;          // low-pass cut-off within each segment
 export const DISAGREE_M = 0.05;      // flag when the two heights differ by more
 export const LANDING_DROP_M = 0.04;  // hip this much lower at landing = bent-knee landing (Decision 7: 3-5 cm;
@@ -51,12 +51,11 @@ export function analyzeJump(frames, { heightM = 1.78, fps = NaN, timeScale = 1, 
   out.contacts = contacts;
   let flight = findFlight(w, heightM);
   // auto keeps what detection found, also when the user overrides it:
-  // the times from the kink in the ankle's path (used) and from the ankle's
-  // height alone (the H_AIR line, kept to compare; see findFlight).
+  // the times weighed over the ankles' whole paths (used) and from the
+  // ankle's height alone (the H_AIR line, kept to compare on real clips).
   out.auto = flight ? {
     takeoffFrame: flight.takeoffFrame, landingFrame: flight.landingFrame,
     tTakeoff: flight.tTakeoff, tLanding: flight.tLanding,
-    kink: { takeoff: !!flight.kink.takeoff, landing: !!flight.kink.landing },
     threshold: { tTakeoff: flight.rough.tTakeoff, tLanding: flight.rough.tLanding },
   } : null;
   if (manual && isNum(manual.takeoffFrame) && isNum(manual.landingFrame) && manual.takeoffFrame >= 0
@@ -101,6 +100,10 @@ export function analyzeJump(frames, { heightM = 1.78, fps = NaN, timeScale = 1, 
   // ----- flight: hip parabola, both heights, gravity check -----
   const tFlight = tLanding - tTakeoff;
   const hFlight = heightFromFlight(tFlight);
+  // Uncertainty of the flight-time height (2 sd), from h = g T^2 / 8:
+  //   dh = g T / 4 * dT
+  // Only for detected events: a hand pick is as good as the eye that made it.
+  const hFlightPm = flight.manual ? NaN : ((G * tFlight) / 4) * 2 * flight.sdFlight;
   // Fit on the inner 80 % of the flight, away from the contact frames.
   const lo = tTakeoff + 0.1 * tFlight, hi = tLanding - 0.1 * tFlight;
   const ts = [], ys = [];
@@ -123,19 +126,10 @@ export function analyzeJump(frames, { heightM = 1.78, fps = NaN, timeScale = 1, 
   const plantM = plant ? plantMetrics(S, hipY, { plantFrame, tPlant, takeoffFrame, tTakeoff }, sides) : null;
 
   // ----- confidence flags -----
-  // Takeoff and landing from the ankle's path vs from its height alone: on
-  // a real foot the path is right in principle (see findFlight), but where
-  // the tracker's ankle point wanders over the foot near the ground it can
-  // corner in the wrong place. Until real clips with hand-picked frames say
-  // which to trust, a gap of EVENTS_DISAGREE_M or more in height is shown.
-  if (!flight.manual && out.auto) {
-    const a = out.auto, hTh = heightFromFlight(a.threshold.tLanding - a.threshold.tTakeoff);
-    const say = [];
-    if (!a.kink.takeoff && !a.kink.landing) say.push("No clear toe-off or touchdown in the ankle's path, so both were timed from ankle height alone (early at takeoff and late at landing when the heels are high).");
-    else if (!a.kink.takeoff) say.push("No clear toe-off in the ankle's path, so takeoff was timed from ankle height alone (early when the heels are high).");
-    else if (!a.kink.landing) say.push("No clear touchdown in the ankle's path, so landing was timed from ankle height alone (late when the heels are high).");
-    if (Math.abs(hFlight - hTh) >= EVENTS_DISAGREE_M) say.push(`As detected the jump is ${cm(hFlight)}; timed from ankle height alone it would be ${cm(hTh)}.`);
-    if (say.length) flag('events', 'warn', `Takeoff and landing are uncertain. ${say.join(' ')} Step through both to check.`);
+  if (!flight.manual && !isNum(hFlightPm)) {
+    flag('events', 'warn', 'Takeoff and landing were timed roughly, from ankle height alone (it reads high when the heels are up). Step through both to check.');
+  } else if (hFlightPm >= HEIGHT_PM_WARN) {
+    flag('events', 'warn', `Takeoff and landing are hard to see in the tracking: the height could be off by ${cm(hFlightPm)}. Step through both and correct them if needed.`);
   }
   if (isNum(fps) && fps < MIN_RELIABLE_FPS) flag('fps', 'warn', `Filmed at ${Math.round(fps)} fps: one frame is ${Math.round(1000 / fps)} ms, so timings and flight-time height are rough. Use 120 or 240 fps.`);
   if (isNum(hHip) && Math.abs(hFlight - hHip) > DISAGREE_M) {
@@ -170,7 +164,7 @@ export function analyzeJump(frames, { heightM = 1.78, fps = NaN, timeScale = 1, 
       landingFrame, tLanding,
       manual: !!flight.manual,
     },
-    height: { flight: hFlight, hipRise: hHip, flightTime: tFlight, landingDrop, gravity: grav, parabola: par && { a: par.a, b: par.b, c: par.c, rms: par.rms, n: par.n } },
+    height: { flight: hFlight, flightPm: hFlightPm, hipRise: hHip, flightTime: tFlight, landingDrop, gravity: grav, parabola: par && { a: par.a, b: par.b, c: par.c, rms: par.rms, n: par.n } },
     plant: plantM && {
       depth: plantM.depth,
       minKneeNear: plantM.minKneeNear, minKneeFar: plantM.minKneeFar, minHipNear: plantM.minHipNear,

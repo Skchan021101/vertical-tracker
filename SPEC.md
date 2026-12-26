@@ -142,7 +142,7 @@ Where a later decision changes it, the decision is recorded in **Decisions** and
      implausible plant, far leg hidden, legs poorly tracked at takeoff or landing, left/right swaps fixed, events set
      by hand.
 9. **Takeoff and landing from the kink in the ankle's path** (2026-12-23, after the user asked for the Decision 8
-   risk to be fixed). The 6 cm line is now only a first guess; each moment is then the corner in the lower ankle's
+   risk to be fixed). *The method is replaced by Decision 10; the test feet and the reasoning stand.* The 6 cm line is now only a first guess; each moment is then the corner in the lower ankle's
    height where it stops rolling round the ball of the foot and starts moving with the body (takeoff), or the
    reverse (landing). Every point on the foot changes motion at that instant, so the timing does not depend on
    where on the foot the model puts its ankle point; a height line does.
@@ -176,6 +176,30 @@ Where a later decision changes it, the decision is recorded in **Decisions** and
      landing at the heel (up to 7 frames late); a toe-off at the very top of the 14 cm range can be missed. Hip rise
      moves with takeoff timing at the hip's takeoff speed (about 1.2 cm per frame at 240 fps).
    - **Also seen:** on the rolling-foot mannequin MoveNet puts the plant 14 frames late (the plant check flags it).
+
+10. **Takeoff and landing by weighing every candidate time** (2026-12-26, after the user asked for better noise
+   handling). Decision 9 picked one corner or fell back to the 6 cm line, so jitter sometimes sent it 5–10 frames off.
+   Now every moment around the rough time gets a probability from how well it explains each foot's whole path, and
+   the answer is the weighted mean (`js/core/events.js`, formulas there).
+   - **What it uses that the corner did not:** both feet separately (not whichever is lower, which jitter biases);
+     the body's own speed at takeoff and landing, from the hip's flight arc; the hip being about 3 ± 5 cm lower at
+     landing than at takeoff; the clip's own noise level. Ankle points 10 cm or more off their neighbours are dropped.
+   - **The height now has a ±** (2 sd, with 8 ms added for what the model leaves out). On synthetic jumps the true
+     height was inside it 96–99% of the time. It replaces the "two timings disagree" warning, which fired on
+     60–97% of clips: the app now warns when the ± shows as 4 cm or more
+     (about 1 clean jump in 40, and about half of the noisy ones).
+   - **Harder test jumps:** noise that drifts for a few frames, ankle points thrown 5–20 cm off, a foot that takes up
+     to 25 ms to reach the body's speed, feet leaving and landing at different times.
+   - **Results on synthetic keypoints**, 30 random feet not used while building it, ten noise and frame-rate
+     conditions (60–240 fps): median height error 0.5–1.7 cm (Decision 9: 0.8–3.7; 6 cm line: 2.5–5.2). Worst 10%:
+     0.6–3.6 cm (Decision 9: 1.2–12; line: 7–12). Single worst jump: 8.6 cm.
+   - **Results on MoveNet output** (two rendered mannequins, true height 44.1 cm; these were looked at while
+     building): rolling-foot 42.7 cm (Decision 9: 39.6; line: 42.6). Flat-foot 48.8 cm, worse than before
+     (Decision 9: 44.8; line: 43.8): its feet leave the floor without rolling onto the toes, which a person's
+     don't, and the model expects them to. It is inside the ± and carries the warning.
+   - **Still open:** takeoff reads 5–7 ms late when the foot takes time to speed up; with noise, 1 event in 10 is still
+     1.5–4 frames off at 240 fps, so the 1-frame target is not met on noisy synthetic data. The line's times stay in
+     `auto.threshold`, and `tools/compare-events.mjs` scores both on the user's 5 clips before Phase 1 is accepted.
 
 ## Research notes (2026-12-19)
 
@@ -366,10 +390,9 @@ Done when: a 240 fps phone clip processes end to end and the overlay tracks the 
 Done when: on 5 test clips, takeoff and landing frames are within 1 frame of the user's manual pick, and flight-time
 height is within 2 cm of a hand-counted frame calculation.
 *Also: the Phase 1 result-screen additions in Decisions 6 and the techniques in Decisions 7; as built: Decisions 8.*
-*Checked on synthetic keypoints with feet that roll onto the toes (Decision 9: on the default foot without jitter,
-takeoff and landing within 1 frame; on random feet the average height error is within 2 cm, but with jitter 1 event
-in 10 is 5–10 frames off, so not yet the 1-frame target) and on MoveNet output from
-two rendered mannequins (one good, one with the landing 8 frames early and flagged; plant 3 and 14 frames late).
+*Checked on synthetic keypoints with feet that roll onto the toes (Decision 10: median height error under 2 cm in all
+ten conditions; 1 noisy event in 10 is still 1.5–4 frames off, so not yet the 1-frame target) and on MoveNet output
+from two rendered mannequins (heights 1.4 cm low and 4.7 cm high, both warned; plant 14 and 3 frames late).
 Waiting for the user's 5 real clips with manual picks; `tools/compare-events.mjs` scores them.*
 
 ### Phase 2: approach

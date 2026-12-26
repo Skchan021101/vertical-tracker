@@ -60,6 +60,9 @@ export function makeJump({
   heelRise = 0.12,   // s: heel lift before takeoff
   landAngle = null,  // deg: foot angle at touchdown (default 0.8 x toeAngle)
   heelDrop = 0.08,   // s: heel lowering after touchdown
+  softOff = 0,       // s: time the foot takes to reach the body's speed after toe-off
+  offStagger = 0,    // s: the far foot leaves this much before the near one
+  landStagger = 0,   // s: the far foot lands this much after the near one
 } = {}) {
   const R = Math.hypot(toeD, ANKLE_H), phi0 = Math.atan2(ANKLE_H, toeD);
   const thTo = (toeAngle * Math.PI) / 180;
@@ -73,7 +76,12 @@ export function makeJump({
   // Hip at takeoff: legs straight (0.3 cm short of full length) to the
   // farther-reaching ankle.
   const HIPX_TO = 262;
-  const reachY = (ank, hx) => ank[1] + Math.sqrt((LEG - 0.3) ** 2 - (ank[0] - hx) ** 2);
+  // Upward speed of the ankle as the toes leave, from the foot's rotation.
+  // With softOff the ankle goes from it to the body's speed over softOff, so
+  // it falls behind the hip by lag(s); the leg has that much left to extend.
+  const vPre = R * Math.cos(phi0 + thTo) * (2 * thTo / heelRise);
+  const lag = (s) => (softOff <= 0 ? 0 : (V0 - vPre) * (s < softOff ? s - (s * s) / (2 * softOff) : softOff / 2));
+  const reachY = (ank, hx) => ank[1] + Math.sqrt((LEG - 0.3 - lag(softOff)) ** 2 - (ank[0] - hx) ** 2);
   const hipTo = Math.min(reachY(ankTo.near, HIPX_TO), reachY(ankTo.far, HIPX_TO));
   // Flight: hip parabola from hipTo at V0. Landing when the hips are
   // landDrop below takeoff height.
@@ -112,22 +120,24 @@ export function makeJump({
   // Ankle position and foot angle (rad) for one side at time t.
   const foot = (t, side) => {
     const path = side === 'near' ? NEAR : FAR;
-    if (t >= tLand) { // toes down, heel dropping, then flat
-      const u = clamp01((t - tLand) / heelDrop);
+    const tOff = side === 'near' ? T_OFF : T_OFF - offStagger;
+    const tOn = side === 'near' ? tLand : tLand + landStagger;
+    if (t >= tOn) { // toes down, heel dropping, then flat
+      const u = clamp01((t - tOn) / heelDrop);
       const th = thLand * (1 - u) ** 2;
       return { ank: onBall(ballLand[side], th), th, ground: true };
     }
-    if (t > T_OFF) { // airborne: leave with the body, hang, meet the ground with the body
-      const rigidOff = [ankTo[side][0] + hipX(t) - HIPX_TO, ankTo[side][1] + hipY(t) - hipTo];
-      const rigidOn = [ankLand[side][0] + hipX(t) - hipX(tLand), ankLand[side][1] + hipY(t) - hipLand];
+    if (t > tOff) { // airborne: leave with the body, hang, meet the ground with the body
+      const rigidOff = [ankTo[side][0] + hipX(t) - hipX(tOff), ankTo[side][1] + hipY(t) - hipY(tOff) - lag(t - tOff)];
+      const rigidOn = [ankLand[side][0] + hipX(t) - hipX(tOn), ankLand[side][1] + hipY(t) - hipY(tOn)];
       const hang = hanging(t, side);
-      const wOff = ease((t - T_OFF) / BLEND), wOn = ease((tLand - t) / BLEND);
+      const wOff = ease((t - tOff) / BLEND), wOn = ease((tOn - t) / BLEND);
       const a = [lerp(rigidOff[0], hang[0], wOff), lerp(rigidOff[1], hang[1], wOff)];
       const ank = [lerp(rigidOn[0], a[0], wOn), lerp(rigidOn[1], a[1], wOn)];
       return { ank, th: lerp(thLand, thTo, wOn), ground: false };
     }
-    if (t > T_OFF - heelRise) { // heel rising, pivoting on the ball
-      const u = (t - (T_OFF - heelRise)) / heelRise;
+    if (t > tOff - heelRise) { // heel rising, pivoting on the ball
+      const u = (t - (tOff - heelRise)) / heelRise;
       const th = thTo * u * u;
       return { ank: onBall(ballTo[side], th), th, ground: true };
     }
@@ -179,7 +189,7 @@ export function makeJump({
     const legs = {};
     for (const side of ['near', 'far']) {
       const f = foot(t, side);
-      if (t < T_OFF - heelRise) f.ank = reach(hip, f.ank);
+      if (t < T_OFF - offStagger - heelRise) f.ank = reach(hip, f.ank);
       const add = (o) => { const r = rotCW(o, f.th); return [f.ank[0] + r[0], f.ank[1] + r[1]]; };
       const heel = add([-5, -ANKLE_H + 1.5]);
       const ball = add([toeD, -ANKLE_H]);
@@ -214,15 +224,21 @@ function rng(seed) {
 }
 
 // MoveNet-format frames: [{ i, t, kps: 17 x [x, y, score] }] in pixels.
-// noise: px standard deviation; swaps: [[from, to]] frame ranges where the
+// noise: px standard deviation; noiseRho: correlation of the noise from one
+// frame to the next at 240 fps (0 = independent; pose models drift for a few
+// frames at a time); outliers: share of ankle points thrown 5-20 cm off with
+// a normal score; swaps: [[from, to]] frame ranges where the
 // model swaps left / right legs; dropouts: [[from, to, [kp...]]] frames where
 // those keypoints get a low score and a wild position. Other options go to
 // makeJump (landDrop, toeD, toeAngle, ...).
-export function synthFrames({ fps = 240, duration = 2.2, noise = 0, seed = 1, swaps = [], dropouts = [], t0 = 0, ...jumpOpts } = {}) {
+export function synthFrames({ fps = 240, duration = 2.2, noise = 0, noiseRho = 0, outliers = 0, seed = 1, swaps = [], dropouts = [], t0 = 0, ...jumpOpts } = {}) {
   const jump = makeJump(jumpOpts);
   const n = Math.round(duration * fps);
   const rand = rng(seed);
   const P = ([x, y]) => [x * K, GROUND - y * K];
+  // Drifting noise keeps its size (AR(1)); rho is per 1/240 s.
+  const rho = noiseRho ? noiseRho ** (240 / fps) : 0, fresh = Math.sqrt(1 - rho * rho);
+  const drift = Array.from({ length: 17 }, () => (rho ? [rand(), rand()] : [0, 0])); // no draws when unused: old seeds keep their noise
   const frames = [];
   for (let i = 0; i < n; i++) {
     const t = t0 + i / fps;
@@ -241,7 +257,12 @@ export function synthFrames({ fps = 240, duration = 2.2, noise = 0, seed = 1, sw
     kps[11] = [...hip, 0.9]; kps[12] = [hip[0] - 2, hip[1], 0.7];
     kps[13] = [...P(p.legs.near.knee), 0.9]; kps[14] = [...P(p.legs.far.knee), 0.7];
     kps[15] = [...P(p.legs.near.ank), 0.9]; kps[16] = [...P(p.legs.far.ank), 0.7];
-    if (noise) for (const k of kps) { k[0] += noise * rand(); k[1] += noise * rand(); }
+    if (noise) kps.forEach((k, j) => {
+      for (const c of [0, 1]) { drift[j][c] = rho * drift[j][c] + fresh * rand(); k[c] += noise * drift[j][c]; }
+    });
+    if (outliers) for (const j of [15, 16]) {
+      if (Math.abs(rand()) < outliers * 1.2533) kps[j][1] += (rand() > 0 ? 1 : -1) * (5 + 15 * Math.min(1, Math.abs(rand()))) * K;
+    }
     if (swaps.some(([a, b]) => i >= a && i <= b)) {
       for (const [l, rr] of [[11, 12], [13, 14], [15, 16]]) [kps[l], kps[rr]] = [kps[rr], kps[l]];
     }

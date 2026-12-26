@@ -307,7 +307,7 @@ function renderBigNumber(res, kp) {
   el.className = 'bignum';
   el.innerHTML = `<span class="label">Jump height</span>
     <span><span class="num">${(h.flight * 100).toFixed(1)}</span><span class="unit">cm</span></span>
-    <span class="sub">Flight <b>${ms(h.flightTime)}</b> · <b>${roundFps(kp.fps)} fps</b>${Number.isFinite(h.hipRise) ? ` · hip rise <b>${cm(h.hipRise)}</b>` : ''}</span>`;
+    <span class="sub">${Number.isFinite(h.flightPm) ? `<b>±${Math.max(1, Math.round(h.flightPm * 100))} cm</b> · ` : ''}flight <b>${ms(h.flightTime)}</b> · <b>${roundFps(kp.fps)} fps</b>${Number.isFinite(h.hipRise) ? ` · hip rise <b>${cm(h.hipRise)}</b>` : ''}</span>`;
 }
 
 function renderFlags(res, kp) {

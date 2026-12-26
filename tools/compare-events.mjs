@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Scores automatic takeoff, landing and plant against hand picks, for each
 // saved keypoint file that has them (set in the app's "Correct the events"
-// panel, then "Save keypoints"). Shows both automatic timings: from the
-// kink in the ankle's path (used) and from ankle height alone (the old
+// panel, then "Save keypoints"). Shows both automatic timings: weighed
+// over the ankles' paths (used) and from ankle height alone (the old
 // H_AIR line), so real clips can say which to trust.
 // Usage: node tools/compare-events.mjs clip1_keypoints.json [more.json ...] [--height 178]
 import { readFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ if (!args.length) { console.error('Usage: node tools/compare-events.mjs FILE.jso
 
 const ms = (s) => `${s >= 0 ? '+' : ''}${Math.round(s * 1000)} ms`;
 const cm = (m) => `${(m * 100).toFixed(1)} cm`;
-const sums = { kink: [], height: [] };
+const sums = { path: [], height: [] };
 for (const file of args) {
   const kp = parseKeypointFile(readFileSync(file, 'utf8'));
   const m = kp.manual || {};
@@ -40,16 +40,16 @@ for (const file of args) {
   console.log(`\n${basename(file)}: by hand ${cm(hHand)} (flight ${Math.round((handLd - handTo) * 1000)} ms)`);
   for (const [name, to, ld] of rows) {
     const h = heightFromFlight(ld - to);
-    console.log(`  ${name.padEnd(12)} takeoff ${ms(to - handTo).padStart(8)}  landing ${ms(ld - handLd).padStart(8)}  height ${cm(h)} (${h - hHand >= 0 ? '+' : ''}${cm(h - hHand)})`);
+    console.log(`  ${name.padEnd(12)} takeoff ${ms(to - handTo).padStart(8)}  landing ${ms(ld - handLd).padStart(8)}  height ${cm(h)} (${h - hHand >= 0 ? '+' : ''}${cm(h - hHand)})${name.startsWith('path') && Number.isFinite(r.height.flightPm) ? `, app says ±${cm(r.height.flightPm)}` : ''}`);
   }
   if (m.plantFrame != null && r.events.tPlant != null) console.log(`  plant        ${ms(r.events.tPlant - (t(m.plantFrame - 1) + t(m.plantFrame)) / 2)}`);
-  sums.kink.push(heightFromFlight(a.tLanding - a.tTakeoff) - hHand);
+  sums.path.push(heightFromFlight(a.tLanding - a.tTakeoff) - hHand);
   sums.height.push(heightFromFlight(a.threshold.tLanding - a.threshold.tTakeoff) - hHand);
 }
-if (sums.kink.length > 1) {
+if (sums.path.length > 1) {
   const avg = (v) => v.reduce((x, y) => x + y, 0) / v.length;
   const rms = (v) => Math.sqrt(avg(v.map((x) => x * x)));
-  console.log(`\n${sums.kink.length} clips. Height error vs hand picks, mean / rms:`);
-  console.log(`  path (used)  ${cm(avg(sums.kink))} / ${cm(rms(sums.kink))}`);
+  console.log(`\n${sums.path.length} clips. Height error vs hand picks, mean / rms:`);
+  console.log(`  path (used)  ${cm(avg(sums.path))} / ${cm(rms(sums.path))}`);
   console.log(`  height only  ${cm(avg(sums.height))} / ${cm(rms(sums.height))}`);
 }
