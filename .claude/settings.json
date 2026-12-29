@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "hooks": {
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "bash", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/on-stop.sh"] }] }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Edit(/.claude/hooks/**)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/settings.local.json)",
+      "Edit(/scripts/**)",
+      "Edit(/tests/acceptance/**)",
+      "Edit(/tests/helpers/synth.mjs)",
+      "Edit(/.github/workflows/**)",
+      "Bash(git reset --hard*)",
+      "Bash(git clean*)",
+      "Bash(git restore*)",
+      "Bash(git checkout -- *)",
+      "Bash(git checkout .*)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(git branch -D*)",
+      "Bash(git add -f*)",
+      "Bash(git add --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push --force*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push --delete*)",
+      "Bash(git push * --delete*)",
+      "Bash(git push * main*)",
+      "Bash(git push *:main*)",
+      "Bash(gh pr merge*)",
+      "Bash(gh workflow run*)",
+      "Bash(gh api */merge*)",
+      "Bash(gh api */auto_merge*)",
+      "Bash(gh api */dispatches*)",
+      "Bash(rm * samples*)",
+      "Bash(rm * data/*)"
+    ]
+  }
+}

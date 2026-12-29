@@ -6,29 +6,34 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Only the deploy job may publish; the checks run code from pull requests.
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
 
 jobs:
-  test:
+  test: # the branch rule on main requires this job by name
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm test
+      - run: bash scripts/check.sh
 
   deploy:
-    if: github.event_name != 'pull_request'
+    # Only main goes live, also when the workflow is started by hand.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    # One deploy at a time, and never cut one off halfway.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
