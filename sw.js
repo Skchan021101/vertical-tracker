@@ -1,11 +1,13 @@
 // Offline cache so the app keeps working at the track with a weak connection.
 // Adapted from tennis-analyzer sw.js.
 // Bump with each release so old caches are dropped.
-const CACHE = 'vertical-tracker-v1';
+const CACHE = 'vertical-tracker-v3';
 const SHELL = [
   './', 'index.html', 'css/styles.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',
-  'js/app.js', 'js/player.js', 'js/skeleton.js',
+  'js/app.js', 'js/player.js', 'js/skeleton.js', 'js/overlay.js', 'js/timeline.js',
   'js/core/keypoints.js', 'js/core/mp4.js', 'js/core/pose.js', 'js/core/video.js',
+  'js/core/analyze.js', 'js/core/signal.js', 'js/core/clean.js', 'js/core/scale.js', 'js/core/phases.js', 'js/core/events.js',
+  'js/core/metrics/height.js', 'js/core/metrics/plant.js',
   'vendor/tf-4.22.0.min.js',
 ];
 // The pose model (12 MB) is cached the first time it's used.

@@ -17,7 +17,7 @@
       <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 27h22"/><path d="M16 22V5m-6 6 6-6 6 6"/></svg>
       <span>Vertical Tracker</span>
     </a>
-    <span class="phase-tag">Phase 0 · tracking</span>
+    <span class="phase-tag">Phase 1 · height and plant</span>
   </header>
 
   <main>
@@ -103,21 +103,56 @@
     </section>
 
     <!-- 4. RESULT -->
-    <section id="view-result" class="view" aria-labelledby="result-title" hidden>
-      <h1 id="result-title">Tracked jump</h1>
-      <div class="card">
-        <div id="player"></div>
-        <dl class="facts" id="result-facts"></dl>
-        <p class="warn" id="result-warn" hidden></p>
-        <div class="actions">
-          <button type="button" class="btn" id="new-clip">New clip</button>
-          <button type="button" class="btn" id="save-kp">Save keypoints</button>
-          <button type="button" class="btn primary" id="export">Export overlay video</button>
+    <section id="view-result" class="view result" aria-labelledby="result-title" hidden>
+      <h1 id="result-title" class="sr-only">Your jump</h1>
+      <div class="bignum" id="bignum" aria-live="polite"></div>
+      <div class="result-grid">
+        <div class="result-main">
+          <div class="card stage-card">
+            <div id="player"></div>
+            <ul class="flags" id="flags"></ul>
+          </div>
         </div>
-        <div id="export-status" hidden>
-          <progress id="export-progress" max="1" value="0"></progress>
-          <p id="export-text" aria-live="polite"></p>
-          <button type="button" class="btn small" id="export-cancel">Stop</button>
+        <div class="result-side">
+          <div class="card">
+            <h2>Key frames</h2>
+            <div class="keyframes" id="keyframes"></div>
+          </div>
+          <div class="card">
+            <h2>Metrics</h2>
+            <div id="metrics"></div>
+            <div class="scale-row">
+              <label>Your height <input type="number" id="height-cm" min="120" max="230" step="1" inputmode="numeric"> cm</label>
+              <span class="hint" id="scale-note"></span>
+            </div>
+          </div>
+          <details class="card fix" id="fix">
+            <summary><h2>Correct the events</h2></summary>
+            <p class="hint">Step to the frame with the ± buttons, then set it. Takeoff is the <b>last</b> frame a foot touches
+              the ground; landing and plant are the <b>first</b> frame a foot touches it.</p>
+            <table class="fix-table" id="fix-table"></table>
+            <div class="actions left">
+              <button type="button" class="btn small" data-set="plantFrame">Plant = this frame</button>
+              <button type="button" class="btn small" data-set="takeoffFrame">Takeoff = this frame</button>
+              <button type="button" class="btn small" data-set="landingFrame">Landing = this frame</button>
+              <button type="button" class="btn small" id="fix-reset">Use detected</button>
+            </div>
+          </details>
+          <details class="card">
+            <summary><h2>Tracking</h2></summary>
+            <dl class="facts" id="result-facts"></dl>
+            <p class="warn" id="result-warn" hidden></p>
+          </details>
+          <div class="actions">
+            <button type="button" class="btn" id="new-clip">New clip</button>
+            <button type="button" class="btn" id="save-kp">Save keypoints</button>
+            <button type="button" class="btn primary" id="export">Export overlay video</button>
+          </div>
+          <div id="export-status" hidden>
+            <progress id="export-progress" max="1" value="0"></progress>
+            <p id="export-text" aria-live="polite"></p>
+            <button type="button" class="btn small" id="export-cancel">Stop</button>
+          </div>
         </div>
       </div>
     </section>
