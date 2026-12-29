@@ -34,6 +34,12 @@ tests/fixtures/synth-240-movenet-flatfoot.json'
 
 check "no video or personal data in git" no_personal_data
 check "unit tests" node --test --test-reporter=dot tests/*.test.mjs
+# Agreed before the code: enforced as soon as Phase 2's module exists.
+if [ -f js/core/metrics/approach.js ]; then
+  check "Phase 2 acceptance tests" node --test --test-reporter=dot tests/acceptance/*.test.mjs
+else
+  echo "== Phase 2 acceptance tests: not enforced, js/core/metrics/approach.js doesn't exist yet"
+fi
 check "the page works in a browser" node scripts/smoke.mjs
 
 [ $failed = 0 ] && echo "All checks passed"
