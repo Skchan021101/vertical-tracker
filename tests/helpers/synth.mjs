@@ -49,9 +49,26 @@ const rotCW = ([x, y], a) => [x * Math.cos(a) + y * Math.sin(a), -x * Math.sin(a
 
 // Foot paths before takeoff: [t, x, lift]; each key ends a segment, lift =
 // peak swing height. x is the ankle's x with the foot flat.
-const NEAR = [[0, 40, 0], [0.12, 40, 0], [0.35, 175, 18], [0.6, 175, 0], [0.72, 268, 12], [0.9, 268, 0]];
-const FAR = [[0, 95, 0], [0.2, 95, 0], [0.6, 252, 22], [0.9, 252, 0]];
+const NEAR0 = [[0, 40, 0], [0.12, 40, 0], [0.35, 175, 18], [0.6, 175, 0], [0.72, 268, 12], [0.9, 268, 0]];
+const FAR0 = [[0, 95, 0], [0.2, 95, 0], [0.6, 252, 22], [0.9, 252, 0]];
 const LAND_X = { near: 8, far: -6 }; // landing ankle x relative to the hip
+
+// Run-up for the Phase 2 tests. Contacts alternate near, far, near:
+//   third-last (x1, t1) -> penultimate (x2, t2) -> plant (x3, t3)
+// Options: penStep = x2 - x1, finalStep = x3 - x2 (cm); tPen = t2 - t1,
+// tFinal = t3 - t2 (s); speed: hip speed from t1 to t3 (cm/s, constant);
+// hipDrop: hip height at t1 minus at t2 (cm, falling steadily). The plant is
+// where and when it is in the default jump, so everything after it matches.
+function runUp({ penStep = 140, finalStep = 50, tPen = 0.3, tFinal = 0.16, speed = 350, hipDrop = 12 }) {
+  const x3 = 268, t3 = 0.72, x2 = x3 - finalStep, t2 = t3 - tFinal, x1 = x2 - penStep, t1 = t2 - tPen;
+  const x0 = x1 - 110, up = 0.15; // the step before, and how long a running contact lasts
+  return {
+    near: [[t1 - 0.3, x1 - 220, 0], [t1, x1, 15], [t1 + up, x1, 0], [t3, x3, 14], [0.9, x3, 0]],
+    far: [[t1 - 0.12, x0, 0], [t2, x2, 16], [0.9, x2, 0]],
+    contacts: [[t1, x1], [t2, x2], [t3, x3]].map(([t, x]) => ({ t, x: x / 100 })),
+    t1, t2, t3, speed, hipDrop, hipAtPlant: x3 - 35,
+  };
+}
 
 export function makeJump({
   landDrop = 0,      // cm: hips land this much lower than at takeoff (bent knees)
@@ -63,7 +80,10 @@ export function makeJump({
   softOff = 0,       // s: time the foot takes to reach the body's speed after toe-off
   offStagger = 0,    // s: the far foot leaves this much before the near one
   landStagger = 0,   // s: the far foot lands this much after the near one
+  approach = null,   // a realistic run-up with known steps, see runUp()
 } = {}) {
+  const run = approach && runUp(approach);
+  const NEAR = run ? run.near : NEAR0, FAR = run ? run.far : FAR0;
   const R = Math.hypot(toeD, ANKLE_H), phi0 = Math.atan2(ANKLE_H, toeD);
   const thTo = (toeAngle * Math.PI) / 180;
   const thLand = ((landAngle ?? 0.8 * toeAngle) * Math.PI) / 180;
@@ -92,7 +112,9 @@ export function makeJump({
   const shift = tLand - T_LAND0; // later keys move by this much
   const after = (keys) => keys.map(([t, v]) => [t > T_LAND0 - 1e-9 ? t + shift : t, v]);
 
-  const hipX = (t) => (t >= T_OFF && t <= tLand)
+  const hipX = (t) => (run && t < T_OFF)
+    ? (t <= run.t3 ? run.hipAtPlant - run.speed * (run.t3 - t) : hermite(t, run.t3, run.hipAtPlant, run.speed, T_OFF, HIPX_TO, 50))
+    : (t >= T_OFF && t <= tLand)
     ? HIPX_TO + ((t - T_OFF) / (tLand - T_OFF)) * 30
     : keyed(t, after([[0, 70], [0.6, 230], [0.78, 250], [0.9, HIPX_TO], [1.5, 292], [1.8, 300], [2.2, 300]]));
   const LOW_T = 0.78, LOW = STAND_HIP - 36;
@@ -101,6 +123,7 @@ export function makeJump({
     // Hip speed is continuous through takeoff and landing.
     if (t > LOW_T && t < T_OFF) return hermite(t, LOW_T, LOW, 0, T_OFF, hipTo, V0);
     if (t > tLand && t < tLand + 0.15) return hermite(t, tLand, hipLand, vLand, tLand + 0.15, STAND_HIP - 26 - landDrop, 0);
+    if (run && t <= LOW_T) return keyed(t, [[run.t1, STAND_HIP - 6], [run.t2, STAND_HIP - 6 - run.hipDrop], [LOW_T, LOW]]);
     return keyed(t, after([[0, STAND_HIP - 6], [0.2, STAND_HIP - 4], [0.4, STAND_HIP - 12], [0.6, STAND_HIP - 18],
       [LOW_T, LOW], [0.9, hipTo], [1.5, hipLand], [1.65, STAND_HIP - 26 - landDrop], [2.0, STAND_HIP - 2], [2.2, STAND_HIP - 2]]));
   };
@@ -212,6 +235,10 @@ export function makeJump({
       hipRise: (V0 * V0) / (2 * G) / 100, // m
       toeOffRise: (ankTo.near[1] - ANKLE_H) / 100, // m, ankle above its rest level at toe-off
       heightM: H / 100,
+      ...(run && {
+        penultimate: run.t2,
+        approach: { contacts: run.contacts, speed: run.speed / 100, hipDrop: run.hipDrop / 100 },
+      }),
     },
   };
 }
